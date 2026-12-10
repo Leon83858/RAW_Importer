@@ -104,6 +104,7 @@ This installs the app for your user account without requiring `sudo`. To install
 - Select common RAW and image formats, or add custom file extensions.
 - Skip or rename name conflicts; optionally skip files verified to have identical content.
 - Keep local import history and recover recoverable session state.
+- Enable optional synthesized audio feedback for successful, partially failed, failed or cancelled imports.
 - Use English, German, French, Dutch or Belgian Dutch, with light, dark or system appearance.
 - Open Settings from the menu or with `Cmd+,` on macOS.
 - Check GitHub for updates manually or opt in to a startup check. Updates are never downloaded or installed automatically.

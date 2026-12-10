@@ -552,3 +552,52 @@ Zielrepository und wird nicht aus dem äußeren Dokumentationsrepository
 übernommen. `CYCLE_6_REPORT.md` wird beim Abschluss des Zyklus erstellt;
 dieser Zwischenstand behauptet keine vollständige Release Readiness.
 
+### Zyklus 6 – Abschluss nach E2E-, Audio- und Benchmark-Patches
+
+Der Audit- und Maßnahmenplan aus `CYCLE_6_AUDIT.md` wurde umgesetzt und
+anschließend erneut lokal geprüft. Die zuvor offene P1-Dev-Dependency-
+Advisory ist behoben: `npm audit` meldet 0 Befunde; auch der aktuelle
+`cargo audit` fand unter 517 Dependencies 0 Vulnerabilities. Sechs
+RustSec-Warnungen bleiben sichtbar dokumentiert.
+
+Auf `feature/quality-improvements` wurden diese getrennten Implementierungen
+gepusht:
+
+- `78ac968467f6d4eee62aeb0a5835df46130177ba`, `57f0b8d462364c580cfdf34197c141b8c2b04781`
+  und `7d933f85205ce9c6d7fdc77e642f75ab7e73f852`: isolierter nativer
+  Tauri-E2E-Importpfad und Windows-2022-Runnerkorrektur.
+- `e175f2b00d1c14193c583be22901d606e7cd68d6`: persistentes, standardmäßig
+  ausgeschaltetes Audio-Feedback; Session-ID-Wiederherstellung für aktive
+  Imports, vier Terminalausgänge, Deduplizierung und Audiofehlerisolation.
+- `f8012c465f5759b2650ae966f7fef5c2d8f976e4`: reproduzierbares synthetisches
+  Release-Benchmark-Harness und `BENCHMARKING.md`.
+
+Alle drei maßgeblichen CI-Läufe bestanden vollständig: [48544958843](https://github.com/Leon83858/RAW_Importer/actions/runs/48544958843),
+[48547262356](https://github.com/Leon83858/RAW_Importer/actions/runs/48547262356)
+und [48548265843](https://github.com/Leon83858/RAW_Importer/actions/runs/48548265843).
+Die nativen E2E-Jobs bestanden auf Ubuntu 22.04 und Windows 2022. macOS
+erhält Core-CI, aber keinen nativen E2E-Nachweis.
+
+Lokale Rust-Formatierung, Clippy und Workspace-Tests (146 Core-Tests plus
+1 Tauri-Shell-Test) bestanden. Frontend-Tests (8), Lint, TypeScript und
+Produktionsbuild bestanden. `cargo audit` und beide npm-Audit-Modi meldeten
+0 Vulnerabilities. Der Standard-Benchmark mit 1.000 synthetischen 64-Byte-
+Dateien auf macOS 27.3 / Apple M4 maß 14.485 ms Dateiübertragung, 9 ms
+Finalisierung und 4 ms für einen getrennten Bulk-History-Write; der einzelne
+Lauf ist keine allgemeine Leistungszusage und nicht direkt mit den
+historischen Cycle-5-Zahlen vergleichbar.
+
+Die Dokumente `ARCHITECTURE.md`, `TESTING.md`, `CHANGELOG.md` und
+`FEATURE_PARITY.md` sind im Zielrepository nicht vorhanden; Inhalte aus dem
+äußeren Dokumentationsrepository wurden nicht übernommen. Die Änderung
+ergänzt ein Feld in einem bestehenden Snapshot-Vertrag, aber keine
+Architekturmodule. GitDiagram wurde nicht neu abgerufen und nicht als
+geprüft markiert. Physische Audiowiedergabe, native macOS-E2E und
+Installer-Signierung bleiben offene Grenzen. Der vollständige Abschluss
+steht in [CYCLE_6_REPORT.md](./CYCLE_6_REPORT.md), die Auditdetails in
+[CYCLE_6_AUDIT.md](./CYCLE_6_AUDIT.md).
+
+Remote-Verifikation: lokaler und Remote-HEAD stimmen auf
+`f8012c465f5759b2650ae966f7fef5c2d8f976e4` überein. `main`, Releases und
+Force-Pushes wurden nicht verändert.
+

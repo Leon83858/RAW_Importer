@@ -296,3 +296,100 @@ umgeschrieben.
 
 Der Audit und dieser priorisierte Plan sind damit abgeschlossen. Es wurden
 bei der Audit-Nachprüfung keine Produktdateien geändert.
+
+## 11. Umsetzung und Verifikation nach Abschluss des Audits
+
+**Stand:** 2026-12-10
+
+**Verifizierter Branch-HEAD:** `f8012c465f5759b2650ae966f7fef5c2d8f976e4`
+
+### Abgeschlossene Patches
+
+- `e175f2b00d1c14193c583be22901d606e7cd68d6` ergänzt optionales, synthetisch
+  erzeugtes Audio-Feedback. `sound_feedback` wird persistent gespeichert und
+  ist standardmäßig deaktiviert. Getrennte Töne stehen für Erfolg,
+  erfolgreichen Import mit Fehlern, Abbruch und fatalen Sessionfehler zur
+  Verfügung. Die Lautstärke ist auf Gain 0,06 und die Dauer auf 180 ms
+  begrenzt. Es wird keine Audio-Datei und keine zusätzliche npm-Abhängigkeit
+  verwendet.
+- Das unabhängige Review des Audio-Patches fand eine Lücke nach einem
+  WebView-Neustart während eines noch laufenden Imports. `SessionSnapshot`
+  enthält jetzt die optionale ID der aktiven Session; die Oberfläche stellt
+  sie nur für einen aktiven Import wieder her. Dadurch bleiben Audioereignisse
+  an aktuelle Sessions gebunden und werden je Session/Endstatus dedupliziert.
+  Audiofehler werden protokolliert und beeinflussen den Importabschluss nicht.
+- `f8012c465f5759b2650ae966f7fef5c2d8f976e4` fügt unter
+  `crates/core/examples/performance.rs` ein Release-Harness hinzu und
+  dokumentiert es in `BENCHMARKING.md`. Es misst Fixture-Erzeugung, Scan,
+  Importvorbereitung, Dateiübertragung, Finalisierung und einen separaten
+  SQLite-Bulk-Write.
+- `README.md` beschreibt die neue optionale Audioeinstellung. Die Berichte
+  bleiben kumulativ; frühere Zyklusabschnitte wurden nicht überschrieben.
+
+### Prüfungen und Messergebnisse
+
+Auf macOS 27.3 / Apple M4 / arm64 bestanden:
+
+- `cargo fmt --all -- --check`
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings`
+- `cargo test --workspace --all-features`: 146 Core-Tests und 1 Tauri-Shell-
+  Test bestanden.
+- `npm test`: 8 Tests bestanden; `npm run lint` und `npm run build` bestanden.
+- `cargo audit`: 517 Lockfile-Abhängigkeiten gescannt, 0 Vulnerabilities,
+  6 bestehende Warnungen (fünf unmaintained Crates und `glib 0.18.5`
+  Unsoundness).
+- `npm audit` und `npm audit --omit=dev`: jeweils 0 Vulnerabilities.
+
+Der Standardlauf des neuen Harnesses (1.000 synthetische `.arw`-Dateien zu
+je 64 Byte, vier Worker, lokale temporäre Dateisystem- und Cachebedingungen)
+ergab in einem Einzelversuch:
+
+| Phase | Messung |
+|---|---:|
+| Fixture-Erzeugung | 63 ms |
+| Scan und Planung | 3 ms |
+| Importvorbereitung | 9 ms |
+| Dateiübertragung | 14.485 ms |
+| Finalizing bis Terminalzustand | 9 ms |
+| Import gesamt | 14.504 ms |
+| Separater SQLite-Write mit 1.000 Dateizeilen | 4 ms |
+
+Die kleine Harness-Prüfung importierte zusätzlich 10 von 10 Dateien. Die
+Messung ist nicht statistisch wiederholt und nicht mit den historischen,
+untracked Cycle-5-Messungen vergleichbar. Sie enthält keine echten
+Kamera-RAW-Dateien und belegt weder externe Datenträgerleistung noch
+physische Audiowiedergabe.
+
+### Remote-Verifikation
+
+| Commit | GitHub-CI | Ergebnis |
+|---|---|---|
+| `7d933f85205ce9c6d7fdc77e642f75ab7e73f852` (Windows-E2E auf `windows-2022`) | [48544958843](https://github.com/Leon83858/RAW_Importer/actions/runs/48544958843) | Alle sechs Jobs erfolgreich; Linux- und Windows-2022-E2E bestanden. |
+| `e175f2b00d1c14193c583be22901d606e7cd68d6` (Audio) | [48547262356](https://github.com/Leon83858/RAW_Importer/actions/runs/48547262356) | Alle sechs Jobs erfolgreich. |
+| `f8012c465f5759b2650ae966f7fef5c2d8f976e4` (Benchmark) | [48548265843](https://github.com/Leon83858/RAW_Importer/actions/runs/48548265843) | Alle sechs Jobs erfolgreich; Linux- und Windows-2022-E2E bestanden. |
+
+Der `feature/quality-improvements`-Remote-Branch wurde auf
+`f8012c465f5759b2650ae966f7fef5c2d8f976e4` verifiziert. Native E2E läuft
+auf Linux und Windows 2022; macOS wird durch Core-CI, nicht durch nativen
+WebView-E2E abgedeckt. Es wird keine plattformübergreifende native E2E-
+Abdeckung behauptet.
+
+### Dokumentation, Architektur und verbleibende Grenzen
+
+`ARCHITECTURE.md`, `TESTING.md`, `CHANGELOG.md` und `FEATURE_PARITY.md`
+existieren im verifizierten Repository nicht. Es wurden keine Dateien aus dem
+äußeren Dokumentationsrepository übernommen. Nur `README.md`, dieser Audit,
+`PATCH_REPORT.md`, der neue Cycle-6-Bericht und `BENCHMARKING.md` wurden im
+richtigen Projektkontext ergänzt bzw. aktualisiert.
+
+Die Audiointegration verwendet bestehende Session-/Settings-/UI-Komponenten;
+neu ist ein optionales Feld im bestehenden `SessionSnapshot`-Datenvertrag.
+Es wurden keine Modulgrenzen oder neuen Laufzeitkomponenten eingeführt.
+GitDiagram wurde nicht erneut abgerufen; eine Aktualisierung wird daher
+nicht als geprüft ausgegeben.
+
+Der Zyklus schließt die priorisierten Dependency-, Frontend-/Tauri-E2E-,
+Audio- und Benchmark-Arbeiten ab. Offen bleiben die reale Audiowiedergabe
+auf physischen Geräten, native macOS-E2E sowie die vorhandenen sechs
+RustSec-Warnungen und unsignierten Installer. `main`, Releases und
+Force-Pushes blieben unangetastet.
