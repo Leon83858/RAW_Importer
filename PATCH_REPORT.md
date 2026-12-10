@@ -342,8 +342,15 @@ ausgegeben.
 - Remote-Lauf `48504771452` (Commit `fb24f78`): Ubuntu-Workspace,
   macOS-Core und Frontend bestanden; Windows-Core-Clippy scheiterte an
   `needless_bool` in `platform.rs`. Der Ausdruck wurde vereinfacht.
-  **Der nachfolgende CI-Lauf für den Fix wird nach dem Code-Push hier
-  ergänzt; bis dahin gilt der Windows-Remote-Check als nicht bestanden.**
+- Remote-Lauf nach dem Fix `48506176389` (Commit `324f07c`): **alle vier
+  Jobs bestanden** — Ubuntu-Workspace, macOS-Core, Windows-Core und
+  Frontend. Ubuntu führte 133 Tests aus, darunter den Linux-only
+  `/dev/full`-Test für den finalen Journal-Append. Die erfolgreichen
+  Windows-Clippy- und Test-Schritte bestätigen den zuvor fehlgeschlagenen
+  plattformspezifischen Check.
+- GitHub meldet für `actions/checkout@v4` und `actions/setup-node@v4` eine
+  Node-20-Deprecation-Warnung (Runner erzwingt derzeit Node 24); sie hat
+  den erfolgreichen Lauf nicht beeinträchtigt.
 
 ### Erneute Qualitätsprüfung und Änderungen
 - `crates/core/src/platform.rs`: Windows-Clippy-Fund aus dem ersten
@@ -391,10 +398,11 @@ des vollständigen Session-Ablaufs im Code reviewed.
 - Diese Dokumente liegen absichtlich außerhalb des GitHub-Quellcode-Repo
   (siehe `DOKUMENTATIONS_AENDERUNGEN.txt`). Der übergeordnete lokale
   Repository-Branch `docs/quality-cycle-3` wurde von `main` angelegt;
-  dessen Repository hat kein Git-Remote. Daher ist der externe
-  Dokumentations-Push nicht möglich. Die Änderungen bleiben lokal auf
-  diesem Nicht-`main`-Branch und werden nicht in das Quellcode-Repo
-  kopiert.
+  Dokumentations-Commit:
+  `fbd4b68b270bb6b767dcc836272b03c7ba1b5944`. Dessen Repository hat
+  kein Git-Remote. Daher ist der externe Dokumentations-Push nicht
+  möglich. Die Änderungen bleiben lokal auf diesem Nicht-`main`-Branch
+  und werden nicht in das Quellcode-Repo kopiert.
 - GitDiagram live abgerufen am 2026-12-10:
   <https://gitdiagram.com/Leon83858/RAW_Importer>. Das aktuelle
   Default-Branch-Diagramm enthält den zuvor fehlenden `ScanProgress.tsx`-
@@ -420,17 +428,24 @@ ausgeführt:
 | Whitespace | `git diff --check` | ✅ |
 
 Der Linux-only `/dev/full`-Test kann auf der lokalen macOS-Umgebung nicht
-ausgeführt werden; sein Ergebnis wird erst nach dem neuen GitHub-CI-Lauf
-ergänzt. `src-tauri/gen/` wurde durch die Tauri-Buildskripte erzeugt und
-ist nicht Teil des Patches.
+ausgeführt werden; er bestand im Ubuntu-GitHub-CI-Lauf. `src-tauri/gen/`
+wurde durch die Tauri-Buildskripte erzeugt und vor dem Commit entfernt.
 
 ### Git und Remote
 - CI-Workflow-Commit `fb24f78` ist auf dem Feature-Branch remote
   verifiziert (GitHub-Run `48504771452` dokumentiert den oben genannten
   Windows-Clippy-Fehler).
-- Der Code-Fix und der neue Cycle-3-Bericht sind noch nicht committed
-  oder gepusht. Remote-SHA, geänderte Datei-Blobs und Ergebnis des neuen
-  CI-Laufs werden nach dem Push ergänzt.
+- Code-Fix und Bericht wurden in `324f07c7fe5848c84f0f627602e258749ce1717a`
+  committed und auf `feature/quality-improvements` gepusht. Der neue
+  GitHub-CI-Lauf `48506176389` bestand vollständig.
+- GitHub-API, lokales `HEAD` und `origin/feature/quality-improvements`
+  bestätigten nach dem Code-Push denselben SHA
+  (`324f07c7fe5848c84f0f627602e258749ce1717a`). Der Remote-Blob von
+  `crates/core/src/session.rs` entsprach ebenfalls dem lokalen Commit.
+- `main` blieb unverändert bei
+  `09e652b7655d070cf1c4a187b724782a35f5796b`. Der Bericht wird zusammen
+  mit dem finalen externen Dokumentationsabgleich noch als
+  Bericht-Follow-up gepusht.
 - Der externe Dokumentations-Branch hat keinen Remote; es gibt dafür
   keinen Push- oder Remote-Verifikationsstatus.
 
