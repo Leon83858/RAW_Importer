@@ -116,7 +116,7 @@ Built-in extensions include ARW, CR2, CR3, NEF, RAF, ORF, RW2, DNG, JPG, JPEG, P
 - Rust: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`, `cargo audit`.
 - Frontend: `npm test`, `npm run lint`, `npm run build`, `npm audit`.
 - Native end-to-end import test against the real Rust backend on Linux, Windows and macOS: `npm run test:e2e` (uses only temporary directories; macOS builds an embedded WebDriver server behind the test-only `e2e-webdriver` feature, which release builds never enable).
-- Synthetic import benchmark: `cargo run --release -p raw-importer-core --example performance -- --help`. Method and results are in [dokumente & assets/Berichte/Zyklus 07/BENCHMARKING.md](dokumente%20%26%20assets/Berichte/Zyklus%2007/BENCHMARKING.md).
+- Synthetic import benchmark: `cargo run --release -p raw-importer-core --example performance -- --help`. It prints per-phase statistics, throughput and a durability probe; see `--help` for the workloads.
 
 Release installers are currently not code-signed or notarized.
 
