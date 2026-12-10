@@ -122,7 +122,7 @@ async function runNativeImport() {
       capabilities: {
         alwaysMatch: {
           browserName: "wry",
-          "tauri:options": { application: binary },
+          "tauri:options": { application: binary, webviewOptions: {} },
         },
       },
     });
