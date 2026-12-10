@@ -525,3 +525,30 @@ vorgenommen. Details und Grenzen sind in [CYCLE_6_AUDIT.md](./CYCLE_6_AUDIT.md)
 dokumentiert. Die frühere Historie dieses kumulativen Berichts bleibt
 unverändert erhalten.
 
+### Zyklus 6 – Folgeaudit nach Patches 1 und 2
+
+Der Baseline-Audit in `CYCLE_6_AUDIT.md` bezog sich auf `01c4e69`. Seitdem
+wurden auf dem Feature-Branch zwei separat gepushte und durch CI geprüfte
+Patches abgeschlossen:
+
+- `feb12704966b29d07c89c7f4d0dcb59675e5ae69`: npm-Advisories behoben;
+  `npm audit` meldet aktuell 0 Befunde. CI-Lauf `48528065462` bestand.
+- `85d8a3ad3f2a54a6537becb3f6fef74067c88edd`: Frontend-Testschicht
+  ergänzt; vier Vitest-Tests bestehen. CI-Lauf `48529738690` bestand.
+
+Lokale Rust-Formatierung, Clippy, 146 Workspace-Tests, Frontend-Tests,
+ESLint und Build wurden auf `85d8a3a` erneut erfolgreich ausgeführt.
+
+Die aktuelle `cargo audit`-Nachprüfung fand fünf offene RustSec-Advisories:
+`cookie 0.18.2`, drei Advisories für `serde_json 1.0.154` und eine für
+`url 2.5.8`; Details, transitive Abhängigkeiten und der aktualisierte
+Maßnahmenplan stehen in `CYCLE_6_AUDIT.md` §10. Zusätzlich bleiben zehn
+RustSec-Warnungen, darunter die Linux-`glib`-Unsoundness und unmaintained-
+Abhängigkeiten. Dependabot-Alerts sind für das Repository deaktiviert.
+
+Noch nicht umgesetzt sind native Tauri-E2E, Audio-Feedback und ein
+reproduzierbares Benchmark-Harness. Die externe Dokumentation liegt nicht im
+Zielrepository und wird nicht aus dem äußeren Dokumentationsrepository
+übernommen. `CYCLE_6_REPORT.md` wird beim Abschluss des Zyklus erstellt;
+dieser Zwischenstand behauptet keine vollständige Release Readiness.
+

@@ -207,3 +207,92 @@ bleiben unverändert.
 **Nächster Patch:** gezielte Behebung der kritischen `cross-spawn`-Dev-
 Dependency-Advisory. Das ist der wichtigste klar begrenzte Low-Risk-Schritt;
 es erfolgt kein pauschales Upgrade oder Major-Update.
+
+## 10. Folgeaudit und aktueller Maßnahmenplan
+
+Dieser Abschnitt ergänzt den Audit-Baseline-Stand oben. Die Aussagen in
+§§1–9 beziehen sich auf den dort ausdrücklich geprüften Commit
+`01c4e6996b24c410699694a73fe76714117e33e7` und werden nicht rückwirkend
+umgeschrieben.
+
+### Aktueller Repository- und Prüfstand
+
+- Vor den Folgeaudit-Dokumentationsänderungen stimmten Branch und
+  `origin/feature/quality-improvements` bei
+  `85d8a3ad3f2a54a6537becb3f6fef74067c88edd` überein; der Worktree war sauber.
+- Seit dem Audit-Baseline-Commit wurden zwei bereits gepushte Patches
+  abgeschlossen:
+  - `feb12704966b29d07c89c7f4d0dcb59675e5ae69` behebt die npm-Advisories.
+    `npm audit` und `npm audit --omit=dev` melden nun jeweils 0 Befunde.
+  - `85d8a3ad3f2a54a6537becb3f6fef74067c88edd` ergänzt Vitest, jsdom und
+    React Testing Library. Die Suite enthält vier Frontend-Tests (drei
+    ProgressView-Fälle und einen IPC-Vertragstest); sie mockt IPC und führt
+    kein Rust-Backend aus.
+- Beide Änderungen wurden unabhängig reviewed. Beim Dependency-Patch wurde
+  der transitive Wechsel `minimatch` 10 → 11 ausdrücklich geprüft; der
+  Abschlussreview der Frontend-Testschicht fand keine wesentlichen Befunde.
+- Die GitHub-CI-Läufe `48528065462` und `48529738690` sind erfolgreich; der
+  letzte Lauf auf `85d8a3a` bestand mit allen vier Jobs.
+- Lokale Nachprüfung auf macOS arm64 mit Rust/Cargo 1.99.1, Node 26.14.0 und
+  npm 11.21.3: `cargo fmt --all -- --check`, Workspace-Clippy, 146
+  Workspace-Tests, vier Frontend-Tests, ESLint und `npm run build` bestanden.
+  Die bekannte `ts-rs`-Warnung zu `serde(transparent)` bleibt bestehen.
+
+### Aktualisierte Security- und Qualitätsbefunde
+
+- Der aktuelle npm-Lockfile-Scan ist sauber: 0 Vulnerabilities, auch ohne
+  Dev-Abhängigkeiten.
+- `cargo audit` wurde nach dem Baseline-Audit verfügbar gemacht und hat
+  517 Cargo-Lock-Abhängigkeiten gescannt. Es meldet fünf offene
+  Vulnerability-Advisories:
+  - `cookie 0.18.2`, `RUSTSEC-2026-0594`, behoben ab `0.18.3`; transitiv
+    über Tauri eingebunden.
+  - `serde_json 1.0.154`, `RUSTSEC-2026-0650`, `RUSTSEC-2026-0649` und
+    `RUSTSEC-2026-0659`, behoben ab `1.0.157`; direktes Workspace-Dependency
+    und zusätzlich transitiv über Tauri/reqwest.
+  - `url 2.5.8`, `RUSTSEC-2026-0592`, behoben ab `2.5.9`; transitiv über
+    reqwest/Tauri eingebunden.
+- Zusätzlich meldet RustSec zehn Warnungen, darunter die als unsound
+  markierte Linux-Abhängigkeit `glib 0.18.5` (Fix ab `0.20.0`), die
+  unmaintained-Abhängigkeiten `chrono`, `proc-macro-error`, `zbus_names`,
+  `zvariant` und `zvariant_derive` sowie yanked Versionen in der Lockdatei.
+  `glib` gehört zum bestehenden GTK3/Tauri-Linux-Stack; es wird nicht per
+  ungetestetem Override auf eine inkompatible Major-Version gehoben.
+- GitHub bestätigt, dass Dependabot-Alerts für dieses Repository deaktiviert
+  sind (API 403). Der Cargo-Audit ist daher die verfügbare lokale
+  Advisory-Prüfung; diese Einschränkung bleibt sichtbar.
+- Native Tauri-/WebView-E2E ist weiterhin nicht vorhanden. WDIO/Tauri muss
+  vor Installation und Aufnahme in den Ziel-Lockfile erneut auf konkrete
+  Advisory-Auswirkungen geprüft werden. `@wdio/tauri-service` 1.5.1 verlangt
+  `webdriverio ^9`; die WDIO-CLI 9.33.1 verlangt Node `>=22.23.4` oder eine
+  unterstützte neuere Major-Linie. Die bestehende CI-Node-22-Linie muss diese
+  Engine-Mindestversion erfüllen.
+- Audio-Implementierung, Soundeinstellungen und lizenzierte Ressource fehlen.
+  Ein reproduzierbares Benchmark-Harness fehlt ebenfalls; die Zahlen aus
+  `CYCLE_5_AUDIT.md` bleiben historische Einzelmessungen und keine aktuelle
+  Baseline.
+- `ARCHITECTURE.md`, `TESTING.md`, `CHANGELOG.md` und `FEATURE_PARITY.md`
+  sind im Zielrepository nicht vorhanden. Dokumente aus dem äußeren
+  Dokumentationsrepository werden nicht übernommen. `PATCH_REPORT.md` wurde
+  mit diesem Folgeaudit aktualisiert. `CYCLE_6_REPORT.md` fehlt
+  erwartungsgemäß noch, da der Zyklus nicht abgeschlossen ist.
+- Der Zyklus-3-Bericht hält einen Live-Abgleich fest, in dem GitDiagram
+  `ScanProgress.tsx` enthielt; der Baseline-Text in §2 dieses Audits
+  bezeichnet den Knoten dagegen als fehlend. Seit dem Baseline-Audit gab es
+  keine Architektur-/Moduländerung. Daher wurde GitDiagram nicht erneut
+  abgerufen und der Widerspruch wird nicht als aktuelle Diagrammprüfung
+  ausgegeben.
+
+### Maßnahmenplan ab aktuellem HEAD
+
+| Reihenfolge | Prio | Maßnahme | Abschlussnachweis |
+|---|---|---|---|
+| 1 | P1 | Die fünf aktuellen RustSec-Vulnerabilities mit minimalen kompatiblen Lockfile-/Manifest-Updates beheben; yanked Einträge gezielt prüfen. | `cargo audit` ohne offene Vulnerabilities; Workspace-Format, Clippy, Tests und CI erfolgreich. Nicht behobene Warnungen separat begründen. |
+| 2 | P1 | Native Tauri-E2E mit echtem Rust-Backend einrichten. Dialoge dürfen kontrolliert ersetzt werden; Import, Events, Finalizing und Dateiausgabe bleiben echt. App-Daten und Legacy-Settings müssen in einem zwingenden temporären Testverzeichnis isoliert sein. Execute-Capability/Plugin ausschließlich im separaten E2E-Profil. | Deterministischer synthetischer Import-Smoke-Test auf macOS, Windows und Linux; Prüfung belegt, dass keine Nutzerpfade gelesen oder beschrieben werden; Ziel-Lockfile-Advisories geprüft. |
+| 3 | P1 | Optionales Audio-Feedback mit deaktiviertem Standard, persistenter Einstellung und lokal erstellter bzw. klar lizenzierter Ressource ergänzen. Ereignisse nur für eine in diesem Prozess gestartete Session und pro Session/Endstatus deduplizieren. | Tests für Erfolg, Fehler, Abbruch, Deduplizierung, Opt-out, Lautstärkegrenzen und Fehlerisolation; reale Gerätewiedergabe separat als ungeprüft markieren. |
+| 4 | P1 | Reproduzierbares synthetisches Performance-Harness hinzufügen und zunächst ausschließlich messen. | Wiederholbare Fixture-Erzeugung und dokumentierte Hardware/OS/Dateisystem/Cache-Methodik; Scan, Transfer, Finalizing und History getrennt ausweisen. Keine Optimierung vor der Baseline. |
+| 5 | P2 | Projektinterne Architektur-/Test-/Feature-Paritäts-/Changelog-Dokumentation nach tatsächlichem Code abgleichen, ohne Inhalte aus dem äußeren Repository zu übernehmen. | Vorhandensein/Autorität klären, Aussagen mit Quellcode belegen, `Unreleased` nur bei bestätigten Änderungen ergänzen. |
+| 6 | P2 | Release Readiness aktualisieren. | Signing/Notarization, Plattformpakete und offene Advisory-Warnungen belegt; weiterhin keine Veröffentlichung. |
+
+Der Audit und dieser priorisierte Plan sind damit abgeschlossen. Es wurden
+bei der Audit-Nachprüfung keine Produktdateien geändert.
