@@ -133,7 +133,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        # windows-2025-vs2026 currently fails to establish a WebView2
+        # DevTools session; rust-core still covers windows-latest.
+        os: [ubuntu-22.04, windows-2022]
     steps:
       - name: Check out source
         uses: actions/checkout@v4
