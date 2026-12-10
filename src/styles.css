@@ -19,6 +19,8 @@
   --placeholder: #9aa49f;
   --leaf: #2e7158;
   --leaf-dark: #20563f;
+  --leaf-strong: #2e7158;
+  --leaf-strong-hover: #20563f;
   --on-accent: #ffffff;
   --accent-soft: #e6efe9;
   --accent-soft-2: #cfe0d6;
@@ -44,7 +46,9 @@
   --hover: #252b28;
   --placeholder: #6f7a74;
   --leaf: #4c9c7c;
-  --leaf-dark: #3d8668;
+  --leaf-dark: #a6d7bf;
+  --leaf-strong: #36785e;
+  --leaf-strong-hover: #2b634c;
   --on-accent: #ffffff;
   --accent-soft: #22362c;
   --accent-soft-2: #2b4537;
@@ -69,7 +73,9 @@
     --hover: #252b28;
     --placeholder: #6f7a74;
     --leaf: #4c9c7c;
-    --leaf-dark: #3d8668;
+    --leaf-dark: #a6d7bf;
+    --leaf-strong: #36785e;
+    --leaf-strong-hover: #2b634c;
     --accent-soft: #22362c;
     --accent-soft-2: #2b4537;
     --switch-off: #46504b;
@@ -162,8 +168,8 @@ button, input { font: inherit; }
 }
 .secondary-button { border: 1px solid var(--line); background: var(--paper); color: var(--ink); }
 .secondary-button:hover { background: var(--hover); }
-.primary-button { min-width: 130px; border: 0; color: var(--on-accent); background: var(--leaf); }
-.primary-button:hover:not(:disabled) { background: var(--leaf-dark); }
+.primary-button { min-width: 130px; border: 0; color: var(--on-accent); background: var(--leaf-strong); }
+.primary-button:hover:not(:disabled) { background: var(--leaf-strong-hover); }
 .primary-button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .action-row { gap: 20px; padding-top: 18px; border-top: 1px solid var(--line); }
@@ -314,7 +320,7 @@ code { font-family: "SF Mono", ui-monospace, monospace; font-size: 12px; }
 .stepper li { display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px; border-radius: 99px; }
 .stepper li span { display: grid; width: 20px; height: 20px; place-items: center; border-radius: 50%; background: var(--line); color: var(--ink); font-size: 11px; font-weight: 600; }
 .stepper li.current { background: var(--accent-soft); color: var(--leaf-dark); font-weight: 600; }
-.stepper li.current span { background: var(--leaf); color: var(--on-accent); }
+.stepper li.current span { background: var(--leaf-strong); color: var(--on-accent); }
 .stepper li.done span { background: var(--accent-soft-2); color: var(--leaf-dark); }
 .options { margin: 0; padding: 0; border: 0; background: none; }
 .form-section { display: grid; grid-template-columns: 180px 1fr; gap: 24px; padding: 20px 0; border-bottom: 1px solid var(--line); }
@@ -335,13 +341,13 @@ code { font-family: "SF Mono", ui-monospace, monospace; font-size: 12px; }
 .path-field input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--field); font-size: 12px; text-overflow: ellipsis; }
 .chip-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .chip { padding: 4px 10px; border: 1px solid var(--line); border-radius: 99px; background: var(--paper); color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .02em; cursor: pointer; }
-.chip[aria-pressed="true"] { border-color: var(--leaf); background: var(--leaf); color: var(--on-accent); }
+.chip[aria-pressed="true"] { border-color: var(--leaf-strong); background: var(--leaf-strong); color: var(--on-accent); }
 .chip:hover { border-color: var(--leaf); }
 .link-button { margin-left: 4px; padding: 0; border: 0; background: none; color: var(--leaf); font-size: 12px; cursor: pointer; }
 .toggle { display: inline-flex; gap: 10px; align-items: center; cursor: pointer; }
 .toggle input { appearance: none; position: relative; width: 30px; height: 18px; margin: 0; flex: none; border-radius: 99px; background: var(--switch-off); cursor: pointer; transition: background 120ms; }
 .toggle input::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--paper); box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: left 120ms; }
-.toggle input:checked { background: var(--leaf); }
+.toggle input:checked { background: var(--leaf-strong); }
 .toggle input:checked::after { left: 14px; }
 .toggle-stack { display: flex; flex-direction: column; gap: 8px; }
 .example { color: var(--muted); font-size: 12px; }
