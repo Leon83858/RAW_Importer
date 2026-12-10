@@ -501,3 +501,27 @@ Harness ist weiterhin nicht vorhanden; Audio-Feedback blieb optional und
 wurde nicht implementiert. `main`, Releases und Force-Pushes blieben
 unangetastet.
 
+## Zyklus 6 – Audit
+
+Das Zyklus-6-Audit wurde vor Produktänderungen abgeschlossen. Branch
+`feature/quality-improvements` steht lokal und remote auf
+`01c4e6996b24c410699694a73fe76714117e33e7`; der Worktree war sauber.
+Lokale Rust-Formatierung, Clippy, 146 Rust-Tests, Frontend-Lint und Build
+bestanden. Der letzte Remote-CI-Lauf `48523373851` bestand mit allen vier
+Jobs.
+
+Offen sind eine kritische, nur in Dev-Werkzeugen liegende `cross-spawn`-
+Advisory, sieben moderate npm-Dev-Dependency-Befunde, fehlende Frontend- und
+native Tauri-E2E-Tests, nicht reproduzierbare historische Benchmarks sowie
+unsignierte Installer. `npm audit --omit=dev` meldet keine Produktions-
+Schwachstellen. Ein Rust-Dependency-Audit war mangels `cargo audit`/`cargo
+deny` nicht möglich und wird nicht als sauber bewertet.
+
+Der priorisierte Maßnahmenplan beginnt mit dem gezielten Dev-Dependency-
+Fix; danach folgen getrennte Frontend-/native E2E-Schichten, optionales
+Audio, ein reproduzierbares Benchmark-Harness und die Dokumentations-
+Aktualisierung. Keine Implementierung wurde vor Erstellung des Audits
+vorgenommen. Details und Grenzen sind in [CYCLE_6_AUDIT.md](./CYCLE_6_AUDIT.md)
+dokumentiert. Die frühere Historie dieses kumulativen Berichts bleibt
+unverändert erhalten.
+
