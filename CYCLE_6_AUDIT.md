@@ -301,7 +301,8 @@ bei der Audit-Nachprüfung keine Produktdateien geändert.
 
 **Stand:** 2026-12-10
 
-**Verifizierter Branch-HEAD:** `645fad60cc192a36682d3075716adcbab06922b9`
+**Code-HEAD nach Implementierung, vor Abschlussberichten:**
+`f8012c465f5759b2650ae966f7fef5c2d8f976e4`
 
 ### Abgeschlossene Patches
 
@@ -369,8 +370,9 @@ physische Audiowiedergabe.
 | `f8012c465f5759b2650ae966f7fef5c2d8f976e4` (Benchmark) | [48548265843](https://github.com/Leon83858/RAW_Importer/actions/runs/48548265843) | Alle sechs Jobs erfolgreich; Linux- und Windows-2022-E2E bestanden. |
 | `645fad60cc192a36682d3075716adcbab06922b9` (Berichte/README) | [48549072814](https://github.com/Leon83858/RAW_Importer/actions/runs/48549072814) | Alle sechs Jobs erfolgreich. |
 
-Der `feature/quality-improvements`-Remote-Branch wurde auf
-`645fad60cc192a36682d3075716adcbab06922b9` verifiziert. Native E2E läuft
+Der `feature/quality-improvements`-Remote-Branch wurde nach den Code- und
+Bericht-Pushes jeweils gegen den lokalen Branch verifiziert. Der Code-Stand
+der Zyklus-Patches ist `f8012c465f5759b2650ae966f7fef5c2d8f976e4`. Native E2E läuft
 auf Linux und Windows 2022; macOS wird durch Core-CI, nicht durch nativen
 WebView-E2E abgedeckt. Es wird keine plattformübergreifende native E2E-
 Abdeckung behauptet.

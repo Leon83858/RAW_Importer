@@ -2,7 +2,7 @@
 
 **Zielbranch:** `feature/quality-improvements`
 
-**Geprüfter HEAD:** `645fad60cc192a36682d3075716adcbab06922b9`
+**Code-HEAD vor den Abschlussberichten:** `f8012c465f5759b2650ae966f7fef5c2d8f976e4`
 
 **Status:** Abgeschlossen; keine Releases oder Änderungen an `main`.
 
@@ -83,8 +83,9 @@ Remote-CI:
 | Benchmark `f8012c4` / [48548265843](https://github.com/Leon83858/RAW_Importer/actions/runs/48548265843) | Alle sechs Jobs bestanden; Linux- und Windows-2022-E2E erfolgreich |
 | Berichte/README `645fad6` / [48549072814](https://github.com/Leon83858/RAW_Importer/actions/runs/48549072814) | Alle sechs Jobs bestanden |
 
-Remote-Branch und lokaler HEAD wurden auf
-`645fad60cc192a36682d3075716adcbab06922b9` abgeglichen.
+Remote-Branch und lokaler Branch wurden nach Code- und Bericht-Pushes
+abgeglichen. Der geprüfte Code-Endstand ist
+`f8012c465f5759b2650ae966f7fef5c2d8f976e4`.
 
 ## Architektur und Dokumentation
 
