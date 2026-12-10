@@ -13,7 +13,9 @@ use raw_importer_core::settings::{Language, Settings, ThemeMode};
 use raw_importer_core::updates::UpdateStatus;
 use serde::Deserialize;
 use serde::Serialize;
-use tauri::{Emitter, Manager, State};
+#[cfg(not(feature = "e2e"))]
+use tauri::Manager;
+use tauri::{Emitter, State};
 
 /// Event carrying a [`SessionSnapshot`] while an import runs (≤ 10 Hz).
 pub const PROGRESS_EVENT: &str = "import-progress";
@@ -92,21 +94,64 @@ pub struct SettingsResponse {
 }
 
 fn settings_paths(app: &tauri::AppHandle) -> Result<(PathBuf, PathBuf), String> {
-    let current = app
-        .path()
-        .app_config_dir()
-        .map_err(|error| error.to_string())?
-        .join("settings.json");
-    let legacy_root = if cfg!(target_os = "windows") {
-        std::env::var_os("APPDATA").map(PathBuf::from)
-    } else {
-        std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+    #[cfg(feature = "e2e")]
+    {
+        let _ = app;
+        let data = e2e_data_dir()?;
+        Ok((
+            data.join("config").join("settings.json"),
+            data.join("legacy")
+                .join("RawImporter")
+                .join("settings.json"),
+        ))
     }
-    .ok_or_else(|| "could not locate the legacy settings directory".to_string())?;
-    Ok((
-        current,
-        legacy_root.join("RawImporter").join("settings.json"),
-    ))
+
+    #[cfg(not(feature = "e2e"))]
+    {
+        let current = app
+            .path()
+            .app_config_dir()
+            .map_err(|error| error.to_string())?
+            .join("settings.json");
+        let legacy_root = if cfg!(target_os = "windows") {
+            std::env::var_os("APPDATA").map(PathBuf::from)
+        } else {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
+        }
+        .ok_or_else(|| "could not locate the legacy settings directory".to_string())?;
+        Ok((
+            current,
+            legacy_root.join("RawImporter").join("settings.json"),
+        ))
+    }
+}
+
+#[cfg(feature = "e2e")]
+pub(crate) fn e2e_data_dir() -> Result<PathBuf, String> {
+    let configured = std::env::var_os("RAW_IMPORTER_TEST_DATA_DIR")
+        .map(PathBuf::from)
+        .ok_or_else(|| "RAW_IMPORTER_TEST_DATA_DIR must be set for E2E builds".to_string())?;
+    if !configured.is_absolute() {
+        return Err("RAW_IMPORTER_TEST_DATA_DIR must be an absolute path".into());
+    }
+
+    let data = configured
+        .canonicalize()
+        .map_err(|error| format!("could not resolve E2E data directory: {error}"))?;
+    let temp = std::env::temp_dir()
+        .canonicalize()
+        .map_err(|error| format!("could not resolve system temporary directory: {error}"))?;
+    if !e2e_data_dir_is_scoped(&data, &temp) {
+        return Err(
+            "E2E data directory must be inside a dedicated system temporary directory".into(),
+        );
+    }
+    Ok(data)
+}
+
+#[cfg(feature = "e2e")]
+fn e2e_data_dir_is_scoped(data: &Path, temp: &Path) -> bool {
+    data != temp && data.starts_with(temp)
 }
 
 #[tauri::command]
@@ -210,4 +255,20 @@ pub fn cancel_session(session: State<'_, ImportSession>) -> Result<SessionSnapsh
 #[tauri::command]
 pub fn reset_session(session: State<'_, ImportSession>) -> Result<SessionSnapshot, SessionError> {
     session.reset()
+}
+
+#[cfg(all(test, feature = "e2e"))]
+mod e2e_path_tests {
+    use std::path::Path;
+
+    #[test]
+    fn e2e_data_directory_must_be_a_child_of_the_system_temp_directory() {
+        let temp = std::env::temp_dir();
+        assert!(super::e2e_data_dir_is_scoped(
+            &temp.join("raw-importer-e2e"),
+            &temp
+        ));
+        assert!(!super::e2e_data_dir_is_scoped(&temp, &temp));
+        assert!(!super::e2e_data_dir_is_scoped(Path::new("relative"), &temp));
+    }
 }

@@ -24,7 +24,7 @@ export function ProgressView({ snapshot, onPause, onResume, onCancel, onDone }: 
   return (
     <div className="progress-view">
       <div className="progress-head">
-        <strong>{t.states[snapshot.state]}</strong>
+        <strong data-testid="import-state">{t.states[snapshot.state]}</strong>
         {p && <span>{t.filesProgress(p.files_done, p.files_total)}</span>}
       </div>
 

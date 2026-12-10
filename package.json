@@ -9,6 +9,7 @@
     "check:types": "tsc --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
+    "test:e2e": "node e2e/run.mjs",
     "types:generate": "cargo test -p raw-importer-core --features typescript",
     "tauri": "tauri"
   },

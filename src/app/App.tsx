@@ -333,6 +333,18 @@ function App() {
   }
 
   async function choose(field: Folder) {
+    if (import.meta.env.MODE === "e2e") {
+      const selection =
+        field === "source"
+          ? import.meta.env.VITE_E2E_SOURCE_DIR
+          : import.meta.env.VITE_E2E_DESTINATION_DIR;
+      if (!selection) throw new Error(`Missing E2E ${field} directory`);
+      setFolders((f) => ({ ...f, [field]: selection }));
+      setPreview(null);
+      clearNonSettingsProblem();
+      return;
+    }
+
     const selection = await open({ directory: true, multiple: false });
     if (typeof selection === "string") {
       setFolders((f) => ({ ...f, [field]: selection }));
@@ -493,7 +505,12 @@ function App() {
                         disabled={busy}
                         title={folders[field]}
                       />
-                      <button className="secondary-button" onClick={() => void choose(field)} disabled={busy}>
+                      <button
+                        className="secondary-button"
+                        data-testid={`choose-${field}`}
+                        onClick={() => void choose(field)}
+                        disabled={busy}
+                      >
                         {t.choose}
                       </button>
                     </div>
@@ -514,6 +531,7 @@ function App() {
                 )}
                 <button
                   className="primary-button"
+                  data-testid="create-preview"
                   disabled={busy || !formatsChosen || !folders.source || !folders.destination}
                   onClick={() => void scan()}
                 >
@@ -559,7 +577,12 @@ function App() {
               <div className="action-row">
                 <p className="helper-text">{t.checkBeforeStart}</p>
                 <button className="secondary-button" onClick={() => void backToSetup()}>{t.back}</button>
-                <button className="primary-button" disabled={preview.files.length === 0} onClick={() => void startImport()}>
+                <button
+                  className="primary-button"
+                  data-testid="start-import"
+                  disabled={preview.files.length === 0}
+                  onClick={() => void startImport()}
+                >
                   {t.startImport}
                 </button>
               </div>
@@ -730,6 +753,7 @@ function App() {
               <div className="update-dialog-actions">
                 <button
                   className="secondary-button"
+                  data-testid="dismiss-update-prompt"
                   onClick={() => void saveUpdatePreference(false, true)}
                 >
                   {t.updatePromptNotNow}
