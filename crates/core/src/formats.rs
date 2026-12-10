@@ -148,7 +148,11 @@ pub fn descriptors() -> Vec<FormatDescriptor> {
         .map(|format| FormatDescriptor {
             id: format.id,
             raw: format.category == FormatCategory::Raw,
-            extensions: format.extensions.iter().map(|extension| (*extension).to_string()).collect(),
+            extensions: format
+                .extensions
+                .iter()
+                .map(|extension| (*extension).to_string())
+                .collect(),
             vendor: format.vendor.map(str::to_string),
         })
         .collect()
@@ -307,7 +311,11 @@ mod tests {
             assert_eq!(descriptor.raw, format.category == FormatCategory::Raw);
             assert_eq!(
                 descriptor.extensions,
-                format.extensions.iter().map(|extension| (*extension).to_string()).collect::<Vec<_>>()
+                format
+                    .extensions
+                    .iter()
+                    .map(|extension| (*extension).to_string())
+                    .collect::<Vec<_>>()
             );
             assert_eq!(descriptor.vendor.as_deref(), format.vendor);
         }
