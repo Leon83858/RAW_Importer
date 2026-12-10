@@ -417,7 +417,11 @@ mod tests {
             }
         })
         .unwrap_err();
-        assert_eq!(err.code(), crate::error::ErrorCode::SourceVanished, "{err:?}");
+        assert_eq!(
+            err.code(),
+            crate::error::ErrorCode::SourceVanished,
+            "{err:?}"
+        );
         assert!(!dst.exists());
         assert!(leftovers(t.path()).is_empty());
     }
@@ -451,7 +455,11 @@ mod tests {
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let err = result.unwrap_err();
-        assert_eq!(err.code(), crate::error::ErrorCode::PermissionDenied, "{err:?}");
+        assert_eq!(
+            err.code(),
+            crate::error::ErrorCode::PermissionDenied,
+            "{err:?}"
+        );
         assert!(!dst.exists());
         // The temp file cannot be unlinked from a read-only directory. It keeps
         // the marker and session tag so startup recovery can attribute it.
