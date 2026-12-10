@@ -100,8 +100,10 @@ export interface Messages {
   cancelScan: string;
   /** Scan, first phase: walking the source folder (total unknown). */
   scanListing: (found: number, seen: number) => string;
+  scanListingStatus: string;
   /** Scan, second phase: reading capture dates (total known). */
   scanReadingDates: (done: number, total: number) => string;
+  scanReadingDatesStatus: string;
   scanProgressAria: string;
   back: string;
   startImport: string;

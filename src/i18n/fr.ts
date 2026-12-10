@@ -91,7 +91,9 @@ export const fr: Messages = {
   cancelScan: "Annuler l’analyse",
   scanListing: (found, seen) =>
     `Recherche dans le dossier source… ${n(found)} ${found === 1 ? "fichier correspondant trouvé" : "fichiers correspondants trouvés"} (${n(seen)} éléments vérifiés)`,
+  scanListingStatus: "Recherche de fichiers dans le dossier source.",
   scanReadingDates: (done, total) => `Lecture des dates de prise de vue… ${n(done)} / ${n(total)} fichiers`,
+  scanReadingDatesStatus: "Lecture des dates de prise de vue.",
   scanProgressAria: "Progression de l’analyse",
   back: "Retour",
   startImport: "Lancer l’importation",

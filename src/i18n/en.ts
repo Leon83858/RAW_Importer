@@ -88,7 +88,9 @@ export const en: Messages = {
   cancelScan: "Cancel scan",
   scanListing: (found, seen) =>
     `Searching the source folder… ${n(found)} matching ${found === 1 ? "file" : "files"} found (${n(seen)} items checked)`,
+  scanListingStatus: "Searching the source folder for files.",
   scanReadingDates: (done, total) => `Reading capture dates… ${n(done)} / ${n(total)} files`,
+  scanReadingDatesStatus: "Reading capture dates.",
   scanProgressAria: "Scan progress",
   back: "Back",
   startImport: "Start import",

@@ -19,10 +19,14 @@ export function ScanProgress({ status }: Props) {
   const text = readingDates
     ? t.scanReadingDates(status.dates_done, status.dates_total)
     : t.scanListing(status?.files_found ?? 0, status?.entries_seen ?? 0);
+  const phaseAnnouncement = readingDates ? t.scanReadingDatesStatus : t.scanListingStatus;
 
   return (
-    <div className="scan-progress" role="status" aria-live="polite">
-      <div className="progress-head">
+    <div className="scan-progress">
+      <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {phaseAnnouncement}
+      </span>
+      <div className="progress-head" aria-live="off">
         <span>{text}</span>
         {fraction != null && (
           <span>{fraction.toLocaleString(locale, { style: "percent", maximumFractionDigits: 0 })}</span>

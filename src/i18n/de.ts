@@ -88,7 +88,9 @@ export const de: Messages = {
   cancelScan: "Scan abbrechen",
   scanListing: (found, seen) =>
     `Durchsuche den Quellordner … ${n(found)} passende ${found === 1 ? "Datei" : "Dateien"} gefunden (${n(seen)} Einträge geprüft)`,
+  scanListingStatus: "Durchsuche den Quellordner nach Dateien.",
   scanReadingDates: (done, total) => `Lese Aufnahmedaten … ${n(done)} / ${n(total)} Dateien`,
+  scanReadingDatesStatus: "Aufnahmedaten werden gelesen.",
   scanProgressAria: "Scan-Fortschritt",
   back: "Zurück",
   startImport: "Import starten",

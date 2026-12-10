@@ -88,7 +88,9 @@ export const nl: Messages = {
   cancelScan: "Scan annuleren",
   scanListing: (found, seen) =>
     `Bronmap doorzoeken… ${n(found)} ${found === 1 ? "passend bestand" : "passende bestanden"} gevonden (${n(seen)} items gecontroleerd)`,
+  scanListingStatus: "Bestanden zoeken in de bronmap.",
   scanReadingDates: (done, total) => `Opnamedatums lezen… ${n(done)} / ${n(total)} bestanden`,
+  scanReadingDatesStatus: "Opnamedatums lezen.",
   scanProgressAria: "Voortgang van de scan",
   back: "Terug",
   startImport: "Import starten",
