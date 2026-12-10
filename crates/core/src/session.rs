@@ -268,6 +268,63 @@ pub struct ImportSession {
 
 type Notify = Arc<dyn Fn(SessionSnapshot) + Send + Sync>;
 
+struct JournalEventSink<'a> {
+    journal: &'a Journal,
+    session_id: &'a str,
+    control: &'a Control,
+    errors: &'a Mutex<Vec<String>>,
+    start_failed: &'a AtomicBool,
+}
+
+impl JournalEventSink<'_> {
+    fn record(&self, event: &EngineEvent) {
+        let append_error = match event {
+            EngineEvent::CopyStarted {
+                source,
+                destination,
+                ..
+            } => self
+                .journal
+                .append(&JournalEvent::FileStarted {
+                    session_id: self.session_id.to_owned(),
+                    source_path: source.clone(),
+                    destination_path: destination.clone(),
+                })
+                .err()
+                .map(|error| {
+                    tracing::error!(error = %error, "journal write failed");
+                    self.start_failed.store(true, Ordering::SeqCst);
+                    self.control.cancel();
+                    format!("file start: {error}")
+                }),
+            EngineEvent::FileFinished { result, .. }
+                if matches!(
+                    &result.outcome,
+                    Outcome::Imported { .. } | Outcome::Skipped { .. }
+                ) =>
+            {
+                self.journal
+                    .append(&JournalEvent::FileFinished {
+                        session_id: self.session_id.to_owned(),
+                        source_path: result.source.clone(),
+                    })
+                    .err()
+                    .map(|error| {
+                        tracing::error!(error = %error, "journal write failed");
+                        format!("file finish: {error}")
+                    })
+            }
+            _ => None,
+        };
+        if let Some(error) = append_error {
+            self.errors
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(error);
+        }
+    }
+}
+
 impl ImportSession {
     pub fn new(paths: SessionPaths) -> Self {
         ImportSession {
@@ -285,6 +342,27 @@ impl ImportSession {
                 control: Mutex::new(Control::new()),
             }),
         }
+    }
+
+    /// Reconciles journal terminal states with committed history after a crash.
+    pub fn reconcile_startup(paths: &SessionPaths) -> Result<usize, SessionError> {
+        let history = HistoryStore::open(&paths.history_db).map_err(|error| {
+            SessionError::new(ErrorCode::Io, format!("history database: {error}"))
+        })?;
+        let terminal_sessions = history.terminal_session_statuses().map_err(|error| {
+            SessionError::new(ErrorCode::Io, format!("history database: {error}"))
+        })?;
+        let journal = Journal::open(&paths.journal).map_err(|error| {
+            SessionError::new(ErrorCode::Io, format!("recovery journal: {error}"))
+        })?;
+        journal
+            .reconcile_terminal_sessions(&terminal_sessions)
+            .map_err(|error| {
+                SessionError::new(
+                    ErrorCode::Io,
+                    format!("recovery journal reconciliation: {error}"),
+                )
+            })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -619,51 +697,17 @@ impl ImportSession {
             started_at,
         };
 
-        let journal_ref = &journal;
-        let sid = session_id.clone();
         let journal_errors = Mutex::new(Vec::new());
         let journal_start_failed = AtomicBool::new(false);
+        let journal_sink = JournalEventSink {
+            journal: &journal,
+            session_id: &session_id,
+            control: &control,
+            errors: &journal_errors,
+            start_failed: &journal_start_failed,
+        };
         let observer = |event: EngineEvent| {
-            let mut append_error = None;
-            match &event {
-                EngineEvent::CopyStarted {
-                    source,
-                    destination,
-                    ..
-                } => {
-                    if let Err(e) = journal_ref.append(&JournalEvent::FileStarted {
-                        session_id: sid.clone(),
-                        source_path: source.clone(),
-                        destination_path: destination.clone(),
-                    }) {
-                        tracing::error!(error = %e, "journal write failed");
-                        append_error = Some(format!("file start: {e}"));
-                        journal_start_failed.store(true, Ordering::SeqCst);
-                        control.cancel();
-                    }
-                }
-                EngineEvent::FileFinished { result, .. } => {
-                    if matches!(
-                        &result.outcome,
-                        Outcome::Imported { .. } | Outcome::Skipped { .. }
-                    ) {
-                        if let Err(e) = journal_ref.append(&JournalEvent::FileFinished {
-                            session_id: sid.clone(),
-                            source_path: result.source.clone(),
-                        }) {
-                            tracing::error!(error = %e, "journal write failed");
-                            append_error = Some(format!("file finish: {e}"));
-                        }
-                    }
-                }
-                _ => {}
-            }
-            if let Some(error) = append_error {
-                journal_errors
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(error);
-            }
+            journal_sink.record(&event);
             if let Some(snap) = self.apply_event(&event) {
                 notify(snap);
             }
@@ -693,12 +737,6 @@ impl ImportSession {
                 return;
             }
         };
-        if journal_start_failed.load(Ordering::SeqCst)
-            && self.lock().state != ImportState::Cancelling
-        {
-            summary.end = RunEnd::CompletedWithErrors;
-        }
-
         // Every file has been transferred (imported, skipped, failed, or
         // left `NotProcessed` by a cancellation). Enter `Finalizing` before
         // persisting results: this is what makes the GUI show a distinct
@@ -707,6 +745,11 @@ impl ImportSession {
         // in flight.
         {
             let mut inner = self.lock();
+            if inner.state == ImportState::Cancelling {
+                summary.end = RunEnd::Cancelled;
+            } else if journal_start_failed.load(Ordering::SeqCst) {
+                summary.end = RunEnd::CompletedWithErrors;
+            }
             if inner.state == ImportState::Paused {
                 // All files finished while paused (last ones were in flight).
                 let _ = Self::step(&mut inner, Command::Resume);
@@ -989,7 +1032,10 @@ fn new_session_id() -> String {
 mod tests {
     use super::*;
     use crate::engine::Parallelism;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use crate::history::{HistoryFile, HistorySession};
+    use crate::journal::JournalOutput;
+    use std::io::{self, Write};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::mpsc;
     use tempfile::tempdir;
 
@@ -1029,6 +1075,161 @@ mod tests {
                 ),
             }
         }
+    }
+
+    struct FailsOnSync {
+        fail_at: usize,
+        calls: AtomicUsize,
+    }
+
+    impl Write for FailsOnSync {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl JournalOutput for FailsOnSync {
+        fn sync_data(&self) -> io::Result<()> {
+            let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if call == self.fail_at {
+                Err(io::Error::other("injected journal sync failure"))
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn startup_reconciles_committed_history_and_keeps_failed_files_recoverable() {
+        let temp = tempdir().unwrap();
+        let paths = SessionPaths {
+            history_db: temp.path().join("history.sqlite"),
+            journal: temp.path().join("journal.jsonl"),
+        };
+        let root = temp.path().join("destination");
+        let mut history = HistoryStore::open(&paths.history_db).unwrap();
+        let imported_source = temp.path().join("source/imported.arw");
+        let imported_destination = root.join("imported.arw");
+        history
+            .record_session(
+                &HistorySession {
+                    session_id: "history-before-journal-finish".into(),
+                    started_at: "2026-11-08T10:00:00Z".into(),
+                    ended_at: Some("2026-11-08T10:01:00Z".into()),
+                    source_path: temp.path().join("source"),
+                    destination_path: root.clone(),
+                    status: "completed".into(),
+                    total_files: 1,
+                    imported_files: 1,
+                    skipped_files: 0,
+                    failed_files: 0,
+                    bytes_total: 10,
+                    bytes_done: 10,
+                    settings_json: "{}".into(),
+                },
+                &[HistoryFile {
+                    source_path: imported_source.clone(),
+                    destination_path: Some(imported_destination.clone()),
+                    file_size: Some(10),
+                    outcome: "imported".into(),
+                    error_code: None,
+                    detail: None,
+                    detection_method: None,
+                    hash_cache_used: false,
+                    sha256: None,
+                    hash_algorithm_version: None,
+                    duplicate_status: None,
+                }],
+            )
+            .unwrap();
+
+        let failed_source = temp.path().join("source/failed.arw");
+        history
+            .record_session(
+                &HistorySession {
+                    session_id: "failed-copy".into(),
+                    started_at: "2026-11-08T10:02:00Z".into(),
+                    ended_at: Some("2026-11-08T10:03:00Z".into()),
+                    source_path: temp.path().join("source"),
+                    destination_path: root.clone(),
+                    status: "completed_with_errors".into(),
+                    total_files: 1,
+                    imported_files: 0,
+                    skipped_files: 0,
+                    failed_files: 1,
+                    bytes_total: 10,
+                    bytes_done: 0,
+                    settings_json: "{}".into(),
+                },
+                &[HistoryFile {
+                    source_path: failed_source.clone(),
+                    destination_path: None,
+                    file_size: Some(10),
+                    outcome: "failed".into(),
+                    error_code: Some("io".into()),
+                    detail: Some("injected failure".into()),
+                    detection_method: None,
+                    hash_cache_used: false,
+                    sha256: None,
+                    hash_algorithm_version: None,
+                    duplicate_status: None,
+                }],
+            )
+            .unwrap();
+        drop(history);
+
+        let journal = Journal::open(&paths.journal).unwrap();
+        journal
+            .append(&JournalEvent::SessionStarted {
+                session_id: "history-before-journal-finish".into(),
+                session_tag: "finished".into(),
+                destination_root: root.clone(),
+                started_at: "2026-11-08T10:00:00Z".into(),
+            })
+            .unwrap();
+        journal
+            .append(&JournalEvent::FileStarted {
+                session_id: "history-before-journal-finish".into(),
+                source_path: imported_source.clone(),
+                destination_path: imported_destination,
+            })
+            .unwrap();
+        journal
+            .append(&JournalEvent::FileFinished {
+                session_id: "history-before-journal-finish".into(),
+                source_path: imported_source,
+            })
+            .unwrap();
+        journal
+            .append(&JournalEvent::SessionStarted {
+                session_id: "failed-copy".into(),
+                session_tag: "failed".into(),
+                destination_root: root.clone(),
+                started_at: "2026-11-08T10:02:00Z".into(),
+            })
+            .unwrap();
+        journal
+            .append(&JournalEvent::FileStarted {
+                session_id: "failed-copy".into(),
+                source_path: failed_source.clone(),
+                destination_path: root.join("failed.arw"),
+            })
+            .unwrap();
+        drop(journal);
+
+        assert_eq!(ImportSession::reconcile_startup(&paths).unwrap(), 2);
+        assert_eq!(ImportSession::reconcile_startup(&paths).unwrap(), 0);
+
+        let journal = Journal::open(&paths.journal).unwrap();
+        let recoverable = journal.recoverable_sessions().unwrap();
+        assert_eq!(recoverable.len(), 1);
+        assert_eq!(recoverable[0].session_id, "failed-copy");
+        assert_eq!(recoverable[0].pending_files.len(), 1);
+        assert_eq!(recoverable[0].pending_files[0].source_path, failed_source);
     }
 
     /// The core regression test for the "100 % but not done" bug: once every
@@ -1187,6 +1388,69 @@ mod tests {
         );
     }
 
+    #[test]
+    fn cancel_accepted_after_last_copy_wins_over_engine_completed_summary() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let destination = temp.path().join("destination");
+        write_files(&source, 1, 128);
+
+        let session = new_test_session(temp.path());
+        session
+            .scan(&source, &destination, Settings::default())
+            .unwrap();
+
+        let (last_file_finished_tx, last_file_finished_rx) = mpsc::channel();
+        let (resume_tx, resume_rx) = mpsc::channel();
+        let resume_rx = Arc::new(Mutex::new(resume_rx));
+        let blocked = Arc::new(AtomicBool::new(false));
+        let (snapshot_tx, snapshot_rx) = mpsc::channel::<SessionSnapshot>();
+        let session_id = session
+            .start_import({
+                let resume_rx = Arc::clone(&resume_rx);
+                let blocked = Arc::clone(&blocked);
+                move |snapshot| {
+                    let all_files_finished = snapshot.progress.as_ref().is_some_and(|progress| {
+                        progress.files_total > 0 && progress.files_done == progress.files_total
+                    });
+                    if snapshot.state == ImportState::Importing
+                        && all_files_finished
+                        && !blocked.swap(true, Ordering::SeqCst)
+                    {
+                        last_file_finished_tx.send(()).unwrap();
+                        resume_rx
+                            .lock()
+                            .unwrap()
+                            .recv_timeout(Duration::from_secs(10))
+                            .unwrap();
+                    }
+                    snapshot_tx.send(snapshot).unwrap();
+                }
+            })
+            .unwrap();
+
+        last_file_finished_rx
+            .recv_timeout(Duration::from_secs(10))
+            .expect("worker should pause after reporting the final copied file");
+        assert_eq!(session.cancel().unwrap().state, ImportState::Cancelling);
+        resume_tx.send(()).unwrap();
+        let snapshots = collect_until_terminal(&snapshot_rx);
+        let result = snapshots.last().unwrap().result.as_ref().unwrap();
+        assert_eq!(snapshots.last().unwrap().state, ImportState::Cancelled);
+        assert_eq!(result.end, RunEnd::Cancelled);
+
+        let history = HistoryStore::open(&temp.path().join("history.sqlite")).unwrap();
+        assert_eq!(
+            history.get_session(&session_id).unwrap().unwrap().status,
+            "cancelled"
+        );
+        assert!(Journal::open(&temp.path().join("journal.jsonl"))
+            .unwrap()
+            .recoverable_sessions()
+            .unwrap()
+            .is_empty());
+    }
+
     /// Covers "History-Fehler": a failed history write must never be
     /// reported as a plain `Completed`.
     #[test]
@@ -1208,6 +1472,84 @@ mod tests {
         assert_eq!(
             finish_command(RunEnd::Cancelled, true),
             Command::CancelReached
+        );
+    }
+
+    #[test]
+    fn file_start_journal_failure_cancels_the_copy_before_it_can_complete() {
+        let journal = Journal::with_output(
+            PathBuf::from("injected"),
+            FailsOnSync {
+                fail_at: 1,
+                calls: AtomicUsize::new(0),
+            },
+        );
+        let control = Control::default();
+        let errors = Mutex::new(Vec::new());
+        let start_failed = AtomicBool::new(false);
+        let sink = JournalEventSink {
+            journal: &journal,
+            session_id: "session",
+            control: &control,
+            errors: &errors,
+            start_failed: &start_failed,
+        };
+
+        sink.record(&EngineEvent::CopyStarted {
+            index: 0,
+            source: PathBuf::from("source.arw"),
+            destination: PathBuf::from("destination.arw"),
+        });
+
+        assert!(control.is_cancelled());
+        assert!(start_failed.load(Ordering::SeqCst));
+        assert_eq!(errors.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn file_finish_journal_failure_is_reported_as_a_session_error() {
+        let journal = Journal::with_output(
+            PathBuf::from("injected"),
+            FailsOnSync {
+                fail_at: 2,
+                calls: AtomicUsize::new(0),
+            },
+        );
+        let control = Control::default();
+        let errors = Mutex::new(Vec::new());
+        let start_failed = AtomicBool::new(false);
+        let sink = JournalEventSink {
+            journal: &journal,
+            session_id: "session",
+            control: &control,
+            errors: &errors,
+            start_failed: &start_failed,
+        };
+        let source = PathBuf::from("source.arw");
+        sink.record(&EngineEvent::CopyStarted {
+            index: 0,
+            source: source.clone(),
+            destination: PathBuf::from("destination.arw"),
+        });
+        sink.record(&EngineEvent::FileFinished {
+            index: 0,
+            result: crate::engine::FileResult {
+                source,
+                file_size: 10,
+                outcome: Outcome::Imported {
+                    destination: PathBuf::from("destination.arw"),
+                    bytes: 10,
+                },
+                duplicate_check: None,
+            },
+        });
+
+        assert!(!control.is_cancelled());
+        assert!(!start_failed.load(Ordering::SeqCst));
+        assert_eq!(errors.lock().unwrap().len(), 1);
+        assert_eq!(
+            finish_command(RunEnd::Completed, true),
+            Command::Finish { with_errors: true }
         );
     }
 

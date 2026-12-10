@@ -11,10 +11,12 @@ fn main() {
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let data = app.path().app_data_dir()?;
-            app.manage(ImportSession::new(SessionPaths {
+            let paths = SessionPaths {
                 history_db: data.join("history.sqlite"),
                 journal: data.join("recovery-journal.jsonl"),
-            }));
+            };
+            ImportSession::reconcile_startup(&paths)?;
+            app.manage(ImportSession::new(paths));
             // Default labels until the UI has loaded the saved language.
             let handle = app.handle().clone();
             handle.set_menu(menu::build(&handle, Language::English, ThemeMode::System)?)?;

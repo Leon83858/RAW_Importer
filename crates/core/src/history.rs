@@ -314,6 +314,24 @@ impl HistoryStore {
             .map_err(HistoryError::from)
     }
 
+    pub fn terminal_session_statuses(&self) -> Result<Vec<(String, String, String)>, HistoryError> {
+        let mut statement = self.connection.prepare(
+            "SELECT session_id, status, ended_at
+             FROM import_sessions
+             WHERE ended_at IS NOT NULL
+             ORDER BY session_id",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(HistoryError::from)
+    }
+
     pub fn list_files(&self, session_id: &str) -> Result<Vec<HistoryFile>, HistoryError> {
         let mut statement = self.connection.prepare(
             "SELECT source_path, destination_path, outcome, error_code, detail,

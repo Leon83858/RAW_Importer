@@ -37,6 +37,11 @@ pub enum JournalEvent {
         status: String,
         ended_at: String,
     },
+    SessionStatusReconciled {
+        session_id: String,
+        status: String,
+        ended_at: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,11 +75,13 @@ pub enum JournalError {
     },
     #[error("journal line {line} has inconsistent event order: {detail}")]
     Inconsistent { line: usize, detail: String },
+    #[error("history contains unsupported terminal status {status:?}")]
+    InvalidTerminalStatus { status: String },
     #[error("journal at {path} is unavailable after a previous write failure")]
     Poisoned { path: PathBuf },
 }
 
-trait JournalOutput: Write + Send {
+pub(crate) trait JournalOutput: Write + Send {
     fn sync_data(&self) -> io::Result<()>;
 }
 
@@ -145,6 +152,47 @@ impl Journal {
             });
         }
         Ok(())
+    }
+
+    /// Brings terminal journal status in line with SQLite after a crash between
+    /// the history transaction and its journal close record.
+    pub fn reconcile_terminal_sessions(
+        &self,
+        history_sessions: &[(String, String, String)],
+    ) -> Result<usize, JournalError> {
+        let mut states = self.read_session_states()?;
+        let mut reconciled = 0;
+        for (session_id, status, ended_at) in history_sessions {
+            let Some(state) = states.get_mut(session_id) else {
+                continue;
+            };
+            if !is_terminal_status(status) {
+                return Err(JournalError::InvalidTerminalStatus {
+                    status: status.clone(),
+                });
+            }
+            if state.terminal_status.as_deref() == Some(status) {
+                continue;
+            }
+
+            let event = if state.terminal_status.is_some() {
+                JournalEvent::SessionStatusReconciled {
+                    session_id: session_id.clone(),
+                    status: status.clone(),
+                    ended_at: ended_at.clone(),
+                }
+            } else {
+                JournalEvent::SessionFinished {
+                    session_id: session_id.clone(),
+                    status: status.clone(),
+                    ended_at: ended_at.clone(),
+                }
+            };
+            self.append(&event)?;
+            state.terminal_status = Some(status.clone());
+            reconciled += 1;
+        }
+        Ok(reconciled)
     }
 
     /// Returns unfinished sessions and only temp files attributable by name.
@@ -289,10 +337,7 @@ impl Journal {
                 JournalEvent::SessionFinished {
                     session_id, status, ..
                 } => {
-                    if !matches!(
-                        status.as_str(),
-                        "completed" | "completed_with_errors" | "cancelled" | "failed"
-                    ) {
+                    if !is_terminal_status(&status) {
                         return Err(inconsistent(
                             line_number,
                             format!("unknown terminal status {status:?}"),
@@ -311,13 +356,36 @@ impl Journal {
                         ));
                     }
                 }
+                JournalEvent::SessionStatusReconciled {
+                    session_id, status, ..
+                } => {
+                    if !is_terminal_status(&status) {
+                        return Err(inconsistent(
+                            line_number,
+                            format!("unknown reconciled terminal status {status:?}"),
+                        ));
+                    }
+                    let state = states.get_mut(&session_id).ok_or_else(|| {
+                        inconsistent(
+                            line_number,
+                            format!("status reconciled for unknown session {session_id}"),
+                        )
+                    })?;
+                    if state.terminal_status.is_none() {
+                        return Err(inconsistent(
+                            line_number,
+                            format!("session {session_id} status reconciled before it finished"),
+                        ));
+                    }
+                    state.terminal_status = Some(status);
+                }
             }
         }
         Ok(states)
     }
 
     #[cfg(test)]
-    fn with_output(path: PathBuf, output: impl JournalOutput + 'static) -> Self {
+    pub(crate) fn with_output(path: PathBuf, output: impl JournalOutput + 'static) -> Self {
         Self {
             path,
             writer: Mutex::new(Box::new(output)),
@@ -335,6 +403,13 @@ struct SessionState {
 
 fn inconsistent(line: usize, detail: String) -> JournalError {
     JournalError::Inconsistent { line, detail }
+}
+
+fn is_terminal_status(status: &str) -> bool {
+    matches!(
+        status,
+        "completed" | "completed_with_errors" | "cancelled" | "failed"
+    )
 }
 
 fn truncate_unterminated_tail(file: &File, path: &Path) -> Result<(), JournalError> {
@@ -688,6 +763,51 @@ mod tests {
                 ended_at: "2026-11-08T10:01:00Z".into(),
             })
             .unwrap();
+        assert!(journal.recoverable_sessions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn terminal_history_reconciliation_is_idempotent_and_corrects_status() {
+        let temp = tempfile::tempdir().unwrap();
+        let journal = Journal::open(&temp.path().join("recovery.jsonl")).unwrap();
+        journal
+            .append(&start("crash-window", "crash-window", temp.path()))
+            .unwrap();
+        journal
+            .append(&start("sync-failure", "sync-failure", temp.path()))
+            .unwrap();
+        journal
+            .append(&JournalEvent::SessionFinished {
+                session_id: "sync-failure".into(),
+                status: "completed".into(),
+                ended_at: "2026-11-08T10:01:00Z".into(),
+            })
+            .unwrap();
+
+        let history = vec![
+            (
+                "crash-window".into(),
+                "completed".into(),
+                "2026-11-08T10:01:00Z".into(),
+            ),
+            (
+                "sync-failure".into(),
+                "completed_with_errors".into(),
+                "2026-11-08T10:02:00Z".into(),
+            ),
+        ];
+        assert_eq!(journal.reconcile_terminal_sessions(&history).unwrap(), 2);
+        assert_eq!(journal.reconcile_terminal_sessions(&history).unwrap(), 0);
+
+        let states = journal.read_session_states().unwrap();
+        assert_eq!(
+            states["crash-window"].terminal_status.as_deref(),
+            Some("completed")
+        );
+        assert_eq!(
+            states["sync-failure"].terminal_status.as_deref(),
+            Some("completed_with_errors")
+        );
         assert!(journal.recoverable_sessions().unwrap().is_empty());
     }
 }
