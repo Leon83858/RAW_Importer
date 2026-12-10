@@ -52,5 +52,5 @@ reported:
 This is a single local run, not a statistically sampled baseline. The
 fixture consists of repeated bytes on the local temporary filesystem and
 does not model camera-card or external-drive behavior. Historical timings in
-`CYCLE_5_AUDIT.md` used a different, untracked harness and are not directly
+[CYCLE_5_AUDIT.md](../Zyklus%2005/CYCLE_5_AUDIT.md) used a different, untracked harness and are not directly
 comparable.

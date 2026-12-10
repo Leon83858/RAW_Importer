@@ -8,7 +8,7 @@ zwischen SQLite-History-Commit und `SessionFinished` im Journal bestätigt.
 Beide Fälle sind behoben und durch deterministische Tests abgedeckt. Zusätzlich
 wurden Journal-Schreibfehler, Journal-Replay, No-Replace-Finalisierung und
 Verzeichnis-Sync-Fehler gehärtet. Bestehende Cycle-1-bis-3-Berichte bleiben in
-`PATCH_REPORT.md` erhalten.
+[`PATCH_REPORT.md`](../00%20Gesamtverlauf/PATCH_REPORT.md) erhalten.
 
 ## Audit und Änderungen
 

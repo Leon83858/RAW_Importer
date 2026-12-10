@@ -5,8 +5,9 @@
 - Geprüfter Branch: `feature/quality-improvements`
 - Ausgangs-Commit: `c4a89525e74d1a8c25a3061e3d166e231bda921c`
 - Worktree vor dem Audit: sauber; `main` wurde nicht verändert.
-- Gelesene Vorberichte: `PATCH_REPORT.md` vollständig sowie
-  `CYCLE_4_REPORT.md` vollständig.
+- Gelesene Vorberichte: [`PATCH_REPORT.md`](../00%20Gesamtverlauf/PATCH_REPORT.md)
+  vollständig sowie [`CYCLE_4_REPORT.md`](../Zyklus%2004/CYCLE_4_REPORT.md)
+  vollständig.
 - Geprüfte Bereiche: React-Oberfläche, Settings- und IPC-Persistenz, CSS und
   Motion-Einstellungen, alle fünf Sprachenkataloge, Rust-Import-/History-
   Ausführung, vorhandene Tests und CI.

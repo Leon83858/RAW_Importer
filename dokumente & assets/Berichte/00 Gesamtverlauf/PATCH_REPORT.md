@@ -2,7 +2,7 @@
 
 ## Zyklus 1
 ### Zusammenfassung
-Phase-1-Untersuchung abgeschlossen (siehe `AUDIT.md`). Erster, risikoarmer
+Phase-1-Untersuchung abgeschlossen (siehe [`AUDIT.md`](../Zyklus%2001/AUDIT.md)). Erster, risikoarmer
 Patch durchgeführt: `cargo fmt`-Drift in `crates/core/src/formats.rs`
 behoben. Reine Formatierung, keine Verhaltensänderung.
 
@@ -10,7 +10,7 @@ behoben. Reine Formatierung, keine Verhaltensänderung.
 - `crates/core/src/formats.rs`: zwei `.map().collect()`-Ketten gemäß
   rustfmt-Standardstil umbrochen (in `descriptors()` und im zugehörigen
   Test `descriptors_mirror_registry`).
-- `AUDIT.md` neu erstellt (Phase-1-Bericht, Top-5-Priorisierung).
+- [`AUDIT.md`](../Zyklus%2001/AUDIT.md) neu erstellt (Phase-1-Bericht, Top-5-Priorisierung).
 
 ### Behobene Probleme
 - `cargo fmt --all -- --check` schlug vor dem Patch mit zwei Diffs fehl;
@@ -44,7 +44,7 @@ Alle Prüfungen wurden tatsächlich ausgeführt (nicht nur behauptet):
   ungemergten Branch hat keine Auswirkung auf die Architekturdarstellung.
   Keine erneute Prüfung für diesen Patch nötig/aussagekräftig.
 - Erkannte Architekturänderungen: keine (Patch ändert keine Struktur).
-- Festgestellte Abweichungen: siehe `AUDIT.md` §4 (fehlender Knoten für
+- Festgestellte Abweichungen: siehe [`AUDIT.md`](../Zyklus%2001/AUDIT.md) §4 (fehlender Knoten für
   `ScanProgress.tsx`) – unabhängig von diesem Patch, vorbestehend.
 
 ### Risiken
@@ -59,7 +59,7 @@ Alle Prüfungen wurden tatsächlich ausgeführt (nicht nur behauptet):
   ohne Rückmeldung des Nutzers auszuführen.
 
 ### Nächster Patch
-P2 aus `AUDIT.md`: entweder (a) einen CI-Workflow für
+P2 aus [`AUDIT.md`](../Zyklus%2001/AUDIT.md): entweder (a) einen CI-Workflow für
 fmt/clippy/test/lint/build auf Pull Requests ergänzen, oder (b) die im
 Code referenzierten Dokumente `ARCHITECTURE.md`, `TESTING.md`,
 `CHANGELOG.md`, `FEATURE_PARITY.md` ins GitHub-Repository übernehmen
@@ -219,7 +219,7 @@ Funde, alle bewertet und dokumentiert statt stillschweigend übernommen:
   noch (teils spürbar lange) mit History- und Journal-Persistierung
   beschäftigt war, ohne dass dies der Oberfläche mitgeteilt wurde.
 - `Completed` war zuvor zwar bereits faktisch an einen erfolgreichen
-  History-Write gekoppelt (siehe `AUDIT.md`-Vorprüfung), aber nicht als
+  History-Write gekoppelt (siehe [`AUDIT.md`](../Zyklus%2001/AUDIT.md)-Vorprüfung), aber nicht als
   eigenständige, testbare Entscheidung ausgedrückt; jetzt isoliert in
   `finish_command` geprüft.
 - Pre-existing Race zwischen Zustandsänderung und Journal-Schreiben
@@ -310,7 +310,7 @@ wurden nicht verändert.
 
 ### Nächster Patch
 - Offene P2-Punkte aus Zyklus 1 (CI-Workflow, Dokumentübernahme)
-  weiterhin offen, siehe `AUDIT.md`.
+  weiterhin offen, siehe [`AUDIT.md`](../Zyklus%2001/AUDIT.md).
 - Falls gewünscht: Pull Request für `feature/quality-improvements`
   erstellen, damit beide Zyklen regulär nach `main` gemerged und die
   GitDiagram-Prüfung dann sinnvoll nachgeholt werden kann.
@@ -471,7 +471,7 @@ Recovery meldet nur eindeutig zuordenbare Dateien und löscht sie nicht
 automatisch; auch ein Rename unmittelbar vor einem Sync-Fehler kann eine
 physisch vorhandene, aber noch nicht als erfolgreich bestätigte Zieldatei
 hinterlassen. Diese konservativen Grenzen und die genaue Prüfungs- und
-Commit-Historie sind in [CYCLE_4_REPORT.md](./CYCLE_4_REPORT.md) dokumentiert.
+Commit-Historie sind in [CYCLE_4_REPORT.md](../Zyklus%2004/CYCLE_4_REPORT.md) dokumentiert.
 Es gab keine Architekturgrenzenänderung, daher wurde GitDiagram nicht erneut
 geprüft. `main` und Releases blieben unangetastet.
 
@@ -493,7 +493,7 @@ Der unabhängige Abschlussreview fand keine wesentlichen Probleme. Commit
 stimmen überein. GitHub-CI-Lauf
 [48522871648](https://github.com/Leon83858/RAW_Importer/actions/runs/48522871648)
 bestand mit allen vier Jobs. Die detaillierte Audit-, Patch- und
-Prüfhistorie steht in [CYCLE_5_REPORT.md](./CYCLE_5_REPORT.md).
+Prüfhistorie steht in [CYCLE_5_REPORT.md](../Zyklus%2005/CYCLE_5_REPORT.md).
 
 Es wurden keine Architekturgrenzen geändert; GitDiagram wurde deshalb nicht
 erneut abgerufen und nicht als geprüft ausgegeben. Ein Frontend-E2E-Test-
@@ -521,7 +521,7 @@ Der priorisierte Maßnahmenplan beginnt mit dem gezielten Dev-Dependency-
 Fix; danach folgen getrennte Frontend-/native E2E-Schichten, optionales
 Audio, ein reproduzierbares Benchmark-Harness und die Dokumentations-
 Aktualisierung. Keine Implementierung wurde vor Erstellung des Audits
-vorgenommen. Details und Grenzen sind in [CYCLE_6_AUDIT.md](./CYCLE_6_AUDIT.md)
+vorgenommen. Details und Grenzen sind in [CYCLE_6_AUDIT.md](../Zyklus%2006/CYCLE_6_AUDIT.md)
 dokumentiert. Die frühere Historie dieses kumulativen Berichts bleibt
 unverändert erhalten.
 
@@ -542,7 +542,7 @@ ESLint und Build wurden auf `85d8a3a` erneut erfolgreich ausgeführt.
 Die aktuelle `cargo audit`-Nachprüfung fand fünf offene RustSec-Advisories:
 `cookie 0.18.2`, drei Advisories für `serde_json 1.0.154` und eine für
 `url 2.5.8`; Details, transitive Abhängigkeiten und der aktualisierte
-Maßnahmenplan stehen in `CYCLE_6_AUDIT.md` §10. Zusätzlich bleiben zehn
+Maßnahmenplan stehen in [CYCLE_6_AUDIT.md](../Zyklus%2006/CYCLE_6_AUDIT.md) §10. Zusätzlich bleiben zehn
 RustSec-Warnungen, darunter die Linux-`glib`-Unsoundness und unmaintained-
 Abhängigkeiten. Dependabot-Alerts sind für das Repository deaktiviert.
 
@@ -570,7 +570,7 @@ gepusht:
   ausgeschaltetes Audio-Feedback; Session-ID-Wiederherstellung für aktive
   Imports, vier Terminalausgänge, Deduplizierung und Audiofehlerisolation.
 - `f8012c465f5759b2650ae966f7fef5c2d8f976e4`: reproduzierbares synthetisches
-  Release-Benchmark-Harness und `BENCHMARKING.md`.
+  Release-Benchmark-Harness und [`BENCHMARKING.md`](../Zyklus%2006/BENCHMARKING.md).
 
 Alle drei Code-Patch-CI-Läufe bestanden vollständig: [48544958843](https://github.com/Leon83858/RAW_Importer/actions/runs/48544958843),
 [48547262356](https://github.com/Leon83858/RAW_Importer/actions/runs/48547262356)
@@ -596,8 +596,8 @@ ergänzt ein Feld in einem bestehenden Snapshot-Vertrag, aber keine
 Architekturmodule. GitDiagram wurde nicht neu abgerufen und nicht als
 geprüft markiert. Physische Audiowiedergabe, native macOS-E2E und
 Installer-Signierung bleiben offene Grenzen. Der vollständige Abschluss
-steht in [CYCLE_6_REPORT.md](./CYCLE_6_REPORT.md), die Auditdetails in
-[CYCLE_6_AUDIT.md](./CYCLE_6_AUDIT.md).
+steht in [CYCLE_6_REPORT.md](../Zyklus%2006/CYCLE_6_REPORT.md), die Auditdetails in
+[CYCLE_6_AUDIT.md](../Zyklus%2006/CYCLE_6_AUDIT.md).
 
 Remote-Verifikation: der Remote-Branch wurde nach Code- und Bericht-Pushes
 jeweils mit dem lokalen Branch abgeglichen; der Code-Patch-Endstand ist

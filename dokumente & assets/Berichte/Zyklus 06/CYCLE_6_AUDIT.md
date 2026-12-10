@@ -105,7 +105,7 @@ Release-Builds oder die Standard-Capability gelangen.
 
 ## 5. Performance-Baseline und Lücken
 
-Der Bericht [CYCLE_5_AUDIT.md](./CYCLE_5_AUDIT.md) enthält historische
+Der Bericht [CYCLE_5_AUDIT.md](../Zyklus%2005/CYCLE_5_AUDIT.md) enthält historische
 synthetische Werte, darunter 6,453 s für 1.000 kleine Dateien und 65,390 s
 für 10.000 kleine Dateien bei vier Workern sowie 77 ms für drei synthetische
 32-MiB-Dateien. Diese Werte wurden in diesem Audit nicht wiederholt. Ein
@@ -269,11 +269,12 @@ umgeschrieben.
   Engine-Mindestversion erfüllen.
 - Audio-Implementierung, Soundeinstellungen und lizenzierte Ressource fehlen.
   Ein reproduzierbares Benchmark-Harness fehlt ebenfalls; die Zahlen aus
-  `CYCLE_5_AUDIT.md` bleiben historische Einzelmessungen und keine aktuelle
+  [CYCLE_5_AUDIT.md](../Zyklus%2005/CYCLE_5_AUDIT.md) bleiben historische Einzelmessungen und keine aktuelle
   Baseline.
 - `ARCHITECTURE.md`, `TESTING.md`, `CHANGELOG.md` und `FEATURE_PARITY.md`
   sind im Zielrepository nicht vorhanden. Dokumente aus dem äußeren
-  Dokumentationsrepository werden nicht übernommen. `PATCH_REPORT.md` wurde
+  Dokumentationsrepository werden nicht übernommen.
+  [PATCH_REPORT.md](../00%20Gesamtverlauf/PATCH_REPORT.md) wurde
   mit diesem Folgeaudit aktualisiert. `CYCLE_6_REPORT.md` fehlt
   erwartungsgemäß noch, da der Zyklus nicht abgeschlossen ist.
 - Der Zyklus-3-Bericht hält einen Live-Abgleich fest, in dem GitDiagram
@@ -319,9 +320,9 @@ bei der Audit-Nachprüfung keine Produktdateien geändert.
   sie nur für einen aktiven Import wieder her. Dadurch bleiben Audioereignisse
   an aktuelle Sessions gebunden und werden je Session/Endstatus dedupliziert.
   Audiofehler werden protokolliert und beeinflussen den Importabschluss nicht.
-- `f8012c465f5759b2650ae966f7fef5c2d8f976e4` fügt unter
-  `crates/core/examples/performance.rs` ein Release-Harness hinzu und
-  dokumentiert es in `BENCHMARKING.md`. Es misst Fixture-Erzeugung, Scan,
+- `f8012c465f5759b2650ae966f7fef5c2d8f976e4` fügt in
+  [performance.rs](../../../crates/core/examples/performance.rs) ein Release-Harness hinzu und
+  dokumentiert es in [BENCHMARKING.md](./BENCHMARKING.md). Es misst Fixture-Erzeugung, Scan,
   Importvorbereitung, Dateiübertragung, Finalisierung und einen separaten
   SQLite-Bulk-Write.
 - `README.md` beschreibt die neue optionale Audioeinstellung. Die Berichte
@@ -382,8 +383,9 @@ Abdeckung behauptet.
 `ARCHITECTURE.md`, `TESTING.md`, `CHANGELOG.md` und `FEATURE_PARITY.md`
 existieren im verifizierten Repository nicht. Es wurden keine Dateien aus dem
 äußeren Dokumentationsrepository übernommen. Nur `README.md`, dieser Audit,
-`PATCH_REPORT.md`, der neue Cycle-6-Bericht und `BENCHMARKING.md` wurden im
-richtigen Projektkontext ergänzt bzw. aktualisiert.
+[PATCH_REPORT.md](../00%20Gesamtverlauf/PATCH_REPORT.md), der neue
+Cycle-6-Bericht und [BENCHMARKING.md](./BENCHMARKING.md) wurden im richtigen
+Projektkontext ergänzt bzw. aktualisiert.
 
 Die Audiointegration verwendet bestehende Session-/Settings-/UI-Komponenten;
 neu ist ein optionales Feld im bestehenden `SessionSnapshot`-Datenvertrag.

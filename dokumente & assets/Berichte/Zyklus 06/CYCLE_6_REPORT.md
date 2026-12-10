@@ -12,7 +12,7 @@ Der Zyklus begann mit dem dokumentierten Audit und priorisierten Maßnahmenplan
 in [CYCLE_6_AUDIT.md](./CYCLE_6_AUDIT.md). Anschließend wurden native
 Tauri-E2E-Checks, optionales Audiofeedback und ein wiederholbares synthetisches
 Benchmark-Harness in getrennten Code-Patches ergänzt. Die bisherigen
-Zyklusabschnitte im kumulativen [PATCH_REPORT.md](./PATCH_REPORT.md) wurden
+Zyklusabschnitte im kumulativen [PATCH_REPORT.md](../00%20Gesamtverlauf/PATCH_REPORT.md) wurden
 erhalten und um die Abschlussbefunde erweitert.
 
 ## Umgesetzte Patches
@@ -45,7 +45,7 @@ wiederherstellt.
 ### Benchmark-Harness
 
 Commit `f8012c4` ergänzt
-[performance.rs](./crates/core/examples/performance.rs) und
+[performance.rs](../../../crates/core/examples/performance.rs) und
 [BENCHMARKING.md](./BENCHMARKING.md). Es trennt Fixture-Erzeugung, Scan,
 Importvorbereitung, Transfer, Finalisierung und einen separaten SQLite-
 Bulk-History-Write. Die Fixtures enthalten deterministische wiederholte
@@ -92,8 +92,8 @@ abgeglichen. Der geprüfte Code-Endstand ist
 Die Audits identifizierten `ARCHITECTURE.md`, `TESTING.md`, `CHANGELOG.md`
 und `FEATURE_PARITY.md` nicht im verifizierten `RAW_Importer`-Repository.
 Es wurden keine Änderungen aus dem äußeren Dokumentationsrepository
-übernommen. `README.md` wurde um Audiofeedback ergänzt; `BENCHMARKING.md`
-beschreibt Harness und Messgrenzen.
+übernommen. [README.md](../../../README.md) wurde um Audiofeedback ergänzt;
+[BENCHMARKING.md](./BENCHMARKING.md) beschreibt Harness und Messgrenzen.
 
 Audiofeedback nutzt bestehende UI-/Session-/Settings-Komponenten und ergänzt
 ein Feld im bestehenden Session-Snapshot-Vertrag. Es entstanden keine neuen

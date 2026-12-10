@@ -108,7 +108,7 @@ das bereits unbemerkt auf `main` gelangt war). Empfehlung: dedizierter
 `ci.yml`-Workflow. **Nicht in diesem Zyklus umgesetzt**, da das Hinzufügen
 einer Workflow-Datei unter `.github/workflows/` je nach GitHub-Token-Scope
 (`workflow`) einen Push verweigern kann und eine bewusste, separate
-Freigabe verdient (siehe Risiken in `PATCH_REPORT.md`).
+Freigabe verdient (siehe Risiken in [`PATCH_REPORT.md`](../00%20Gesamtverlauf/PATCH_REPORT.md)).
 
 ### 6.3 GitDiagram-Lücke: `ScanProgress.tsx` fehlt (P3, extern, siehe §4)
 Keine Code-Maßnahme möglich oder nötig; als bekannte Diagrammabweichung
