@@ -452,3 +452,26 @@ wurde durch die Tauri-Buildskripte erzeugt und vor dem Commit entfernt.
 - Der externe Dokumentations-Branch hat keinen Remote; es gibt dafür
   keinen Push- oder Remote-Verifikationsstatus.
 
+## Zyklus 4
+
+Der gezielte Reliability- und Recovery-Audit bestätigte und behob das
+Abbruch-Race direkt nach dem letzten Kopiervorgang sowie das
+History/Journal-Fenster bei Prozessabbruch. Zusätzlich wurden Journal-Replay,
+No-Replace-Dateifinalisierung und Directory-Sync-Fehlerbehandlung gehärtet.
+Deterministische Tests decken Abbruch, idempotente Startup-Reconciliation,
+offene Recovery-Dateien und injizierte `FileStarted`-/`FileFinished`-
+Journalfehler ab. Lokale Rust-Prüfungen bestanden mit 145 Tests; Frontend-Lint
+und Build bestanden. Der Patch-3-Commit
+`54d51bbd457b5ad8439278b7f67b1be7b0a50ccc` ist auf dem Feature-Branch remote
+verifiziert; sein GitHub-CI-Lauf `48511879109` bestand vollständig mit allen
+vier Jobs (Windows-Core, macOS-Core, Ubuntu-Workspace und Frontend).
+
+Temporäre `.part`-Dateien können nach einem Prozessabbruch bestehen bleiben.
+Recovery meldet nur eindeutig zuordenbare Dateien und löscht sie nicht
+automatisch; auch ein Rename unmittelbar vor einem Sync-Fehler kann eine
+physisch vorhandene, aber noch nicht als erfolgreich bestätigte Zieldatei
+hinterlassen. Diese konservativen Grenzen und die genaue Prüfungs- und
+Commit-Historie sind in [CYCLE_4_REPORT.md](./CYCLE_4_REPORT.md) dokumentiert.
+Es gab keine Architekturgrenzenänderung, daher wurde GitDiagram nicht erneut
+geprüft. `main` und Releases blieben unangetastet.
+
