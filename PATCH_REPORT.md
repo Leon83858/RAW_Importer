@@ -475,3 +475,29 @@ Commit-Historie sind in [CYCLE_4_REPORT.md](./CYCLE_4_REPORT.md) dokumentiert.
 Es gab keine Architekturgrenzenänderung, daher wurde GitDiagram nicht erneut
 geprüft. `main` und Releases blieben unangetastet.
 
+## Zyklus 5
+
+Der UX- und Accessibility-Audit sowie die priorisierten Korrekturen sind
+abgeschlossen. Neben dem bereits behobenen Kontrastproblem wurden Dialog-
+Fokusführung, reduzierte Bewegung und Scan-Live-Regionen verbessert. Der
+Options-Persistenz-Patch speichert Änderungen sofort und serialisiert
+vollständige Settings-Snapshots, damit ältere Schreibvorgänge neuere Optionen
+nicht überschreiben. Scan-Pfade werden mit zwischenzeitlichen Einstellungen
+zusammengeführt. Speicher- und native UI-Anwendungsfehler bleiben getrennt
+sichtbar, bis die jeweilige Operation erfolgreich ist.
+
+Lokale Rust-Formatierung, Clippy, Tests, Frontend-Lint und Build bestanden.
+Der unabhängige Abschlussreview fand keine wesentlichen Probleme. Commit
+`94092980652278e44ad90c43e02621dd98168a60` wurde auf
+`feature/quality-improvements` gepusht; lokaler HEAD und Remote-Branch-SHA
+stimmen überein. GitHub-CI-Lauf
+[48522871648](https://github.com/Leon83858/RAW_Importer/actions/runs/48522871648)
+bestand mit allen vier Jobs. Die detaillierte Audit-, Patch- und
+Prüfhistorie steht in [CYCLE_5_REPORT.md](./CYCLE_5_REPORT.md).
+
+Es wurden keine Architekturgrenzen geändert; GitDiagram wurde deshalb nicht
+erneut abgerufen und nicht als geprüft ausgegeben. Ein Frontend-E2E-Test-
+Harness ist weiterhin nicht vorhanden; Audio-Feedback blieb optional und
+wurde nicht implementiert. `main`, Releases und Force-Pushes blieben
+unangetastet.
+
