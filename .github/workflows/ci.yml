@@ -125,6 +125,38 @@ jobs:
       - name: Build (types + typecheck + bundle)
         run: npm run build
 
+  # Advisory scans. `cargo audit` fails the job on any vulnerability; RustSec
+  # *warnings* (unmaintained/unsound crates) are printed but do not fail it,
+  # so known, documented warnings stay visible instead of being ignored.
+  # Neither scan uses an ignore list.
+  security-audit:
+    name: Security audit (RustSec, npm)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: RustSec advisory scan (Cargo.lock)
+        run: cargo audit
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: npm audit (all dependencies)
+        run: npm audit --audit-level=low
+
+      - name: npm audit (production dependencies)
+        run: npm audit --omit=dev --audit-level=low
+
   tauri-e2e:
     name: Tauri E2E (${{ matrix.os }})
     needs: rust-tauri
