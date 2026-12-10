@@ -48,6 +48,9 @@ struct RunTimes {
     total: Duration,
 }
 
+/// A summary phase name and the function selecting it from a run.
+type PhaseSelector = (&'static str, fn(&RunTimes) -> Duration);
+
 struct Stats {
     median: f64,
     min: f64,
@@ -88,6 +91,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     );
     println!("Fixture generation: {} ms", millis(fixture_time));
     println!("Fixture root (removed on exit): {}", root.path().display());
+    println!(
+        "Note: the source fixture is freshly written and usually cached, so transfer \
+         measures destination writes and syncs, not card reads. Set TMPDIR to a \
+         directory on a real disk; tmpfs makes sync timings meaningless."
+    );
     println!();
     println!("CSV,workload,workers,run,scan_ms,preparation_ms,transfer_ms,finalizing_ms,total_ms");
 
@@ -129,7 +137,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("Summary (ms unless noted; stddev is the sample standard deviation)");
     println!("workers | phase       |   median |      min |      max |     mean |   stddev");
     for (workers, runs) in &samples {
-        let phases: [(&str, fn(&RunTimes) -> Duration); 5] = [
+        let phases: [PhaseSelector; 5] = [
             ("scan", |t| t.scan),
             ("preparation", |t| t.preparation),
             ("transfer", |t| t.transfer),
@@ -141,7 +149,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             print_stats_row(&workers.to_string(), name, &stats(&values));
         }
         let transfer = stats(&runs.iter().map(|t| ms(t.transfer)).collect::<Vec<_>>());
-        let seconds = transfer.median / 1_000.0;
+        let seconds = (transfer.median / 1_000.0).max(f64::EPSILON);
         println!(
             "{:>7} | throughput  | {:.1} files/s, {:.2} MB/s (median transfer)",
             workers,
@@ -221,7 +229,8 @@ fn run_import(
     };
 
     let transfer_started = transfer_started.ok_or("import did not report an Importing state")?;
-    let finalizing_started = finalizing_started.ok_or("import did not report a Finalizing state")?;
+    let finalizing_started =
+        finalizing_started.ok_or("import did not report a Finalizing state")?;
     let result = terminal
         .1
         .result
@@ -244,9 +253,13 @@ fn run_import(
         total: terminal.0.duration_since(import_started),
     };
     drop(session);
-    // Best effort: free disk space between runs. Everything lives below the
-    // temporary root, which is removed on exit in any case.
-    let _ = fs::remove_dir_all(&run_root);
+    // Free the payload between runs. The import thread may still hold the
+    // history database and journal briefly after the terminal snapshot (on
+    // Windows those cannot be deleted while open), so they are left for the
+    // temporary root's removal on exit. Failures are reported, not hidden.
+    if let Err(error) = fs::remove_dir_all(run_root.join("destination")) {
+        eprintln!("warning: could not remove run {run} destination: {error}");
+    }
     Ok(times)
 }
 
@@ -334,6 +347,8 @@ fn sync_probe(root: &Path, operations: usize) -> Result<(), Box<dyn Error>> {
     print_stats_row("file", "sync_all", &stats(&file_sync));
     #[cfg(unix)]
     print_stats_row("dir", "sync_all", &stats(&dir_sync));
+    #[cfg(not(unix))]
+    println!("    dir | sync_all    | n/a (directory sync is a no-op on this platform)");
     print_stats_row("journal", "sync_data", &stats(&journal_sync));
     Ok(())
 }

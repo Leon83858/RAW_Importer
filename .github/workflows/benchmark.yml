@@ -22,7 +22,7 @@ jobs:
   benchmark:
     name: Benchmark (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -43,21 +43,37 @@ jobs:
           key: rust-benchmark
 
       - name: Build release harness
-        run: cargo build --release -p raw-importer-core --example performance
-
-      - name: Run workloads
         run: |
+          cargo build --locked --release -p raw-importer-core --example performance
           mkdir -p benchmark-results
-          run() {
-            local name="$1"; shift
-            cargo run --release -q -p raw-importer-core --example performance -- "$@" \
-              | tee "benchmark-results/${name}.txt"
-          }
-          run small --workload small --workers 1,2,4,8 --repeat 5 \
-            --history-rows 1000,10000 --sync-probe 200
-          run mixed --workload mixed --workers 1,2,4,8 --repeat 5
-          run large --workload large --workers 1,2,4,8 --repeat 3
-          run many-small --workload many-small --workers 1,2,4,8 --repeat 3
+
+      # Each workload is its own step so that a slow or failing workload does
+      # not discard the results of the others.
+      - name: Small files (1,000 x 64 B), history, durability probe
+        if: always()
+        timeout-minutes: 40
+        run: |
+          cargo run --locked --release -q -p raw-importer-core --example performance -- --workload small --workers 1,2,4,8 --repeat 5 \
+            --history-rows 1000,10000 --sync-probe 200 | tee benchmark-results/small.txt
+
+      - name: Mixed sizes
+        if: always()
+        timeout-minutes: 40
+        run: |
+          cargo run --locked --release -q -p raw-importer-core --example performance -- --workload mixed --workers 1,2,4,8 --repeat 5 | tee benchmark-results/mixed.txt
+
+      - name: Large files
+        if: always()
+        timeout-minutes: 40
+        run: |
+          cargo run --locked --release -q -p raw-importer-core --example performance -- --workload large --workers 1,4,8 --repeat 3 | tee benchmark-results/large.txt
+
+      - name: Many small files (10,000 x 64 B)
+        if: always()
+        timeout-minutes: 60
+        run: |
+          cargo run --locked --release -q -p raw-importer-core --example performance -- --workload many-small --workers 1,4,8 --repeat 3 --warmup 0 \
+            | tee benchmark-results/many-small.txt
 
       - name: Upload results
         if: always()
