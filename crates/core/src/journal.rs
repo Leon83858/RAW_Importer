@@ -5,8 +5,9 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -67,11 +68,26 @@ pub enum JournalError {
         #[source]
         source: serde_json::Error,
     },
+    #[error("journal line {line} has inconsistent event order: {detail}")]
+    Inconsistent { line: usize, detail: String },
+    #[error("journal at {path} is unavailable after a previous write failure")]
+    Poisoned { path: PathBuf },
+}
+
+trait JournalOutput: Write + Send {
+    fn sync_data(&self) -> io::Result<()>;
+}
+
+impl JournalOutput for File {
+    fn sync_data(&self) -> io::Result<()> {
+        File::sync_data(self)
+    }
 }
 
 pub struct Journal {
     path: PathBuf,
-    writer: Mutex<File>,
+    writer: Mutex<Box<dyn JournalOutput>>,
+    poisoned: AtomicBool,
 }
 
 impl Journal {
@@ -84,98 +100,50 @@ impl Journal {
         }
         let writer = OpenOptions::new()
             .create(true)
+            .read(true)
             .append(true)
             .open(path)
             .map_err(|source| JournalError::Io {
                 path: path.to_path_buf(),
                 source,
             })?;
+        truncate_unterminated_tail(&writer, path)?;
         Ok(Self {
             path: path.to_path_buf(),
-            writer: Mutex::new(writer),
+            writer: Mutex::new(Box::new(writer)),
+            poisoned: AtomicBool::new(false),
         })
     }
 
     pub fn append(&self, event: &JournalEvent) -> Result<(), JournalError> {
         let bytes = serde_json::to_vec(event).expect("journal events are serializable");
         let mut writer = self.writer.lock().unwrap_or_else(|e| e.into_inner());
-        writer
+        if self.poisoned.load(Ordering::Acquire) {
+            return Err(JournalError::Poisoned {
+                path: self.path.clone(),
+            });
+        }
+        let result = writer
             .write_all(&bytes)
             .and_then(|_| writer.write_all(b"\n"))
-            .and_then(|_| writer.sync_data())
-            .map_err(|source| JournalError::Io {
+            .and_then(|_| writer.sync_data());
+        if let Err(source) = result {
+            self.poisoned.store(true, Ordering::Release);
+            return Err(JournalError::Io {
                 path: self.path.clone(),
                 source,
-            })
+            });
+        }
+        Ok(())
     }
 
     /// Returns unfinished sessions and only temp files attributable by name.
     pub fn recoverable_sessions(&self) -> Result<Vec<RecoverableSession>, JournalError> {
-        let file = File::open(&self.path).map_err(|source| JournalError::Io {
-            path: self.path.clone(),
-            source,
-        })?;
-        let mut states: HashMap<String, SessionState> = HashMap::new();
-        for (index, line) in BufReader::new(file).lines().enumerate() {
-            let line = line.map_err(|source| JournalError::Io {
-                path: self.path.clone(),
-                source,
-            })?;
-            if line.trim().is_empty() {
-                continue;
-            }
-            let event: JournalEvent =
-                serde_json::from_str(&line).map_err(|source| JournalError::Json {
-                    line: index + 1,
-                    source,
-                })?;
-            match event {
-                JournalEvent::SessionStarted {
-                    session_id,
-                    session_tag,
-                    destination_root,
-                    ..
-                } => {
-                    states.insert(
-                        session_id,
-                        SessionState {
-                            session_tag,
-                            destination_root,
-                            pending: BTreeMap::new(),
-                            finished: false,
-                        },
-                    );
-                }
-                JournalEvent::FileStarted {
-                    session_id,
-                    source_path,
-                    destination_path,
-                } => {
-                    if let Some(state) = states.get_mut(&session_id) {
-                        state.pending.insert(source_path, destination_path);
-                    }
-                }
-                JournalEvent::FileFinished {
-                    session_id,
-                    source_path,
-                } => {
-                    if let Some(state) = states.get_mut(&session_id) {
-                        state.pending.remove(&source_path);
-                    }
-                }
-                JournalEvent::SessionFinished { session_id, .. } => {
-                    if let Some(state) = states.get_mut(&session_id) {
-                        state.finished = true;
-                    }
-                }
-            }
-        }
+        let states = self.read_session_states()?;
 
         let mut recoverable = Vec::new();
         for (session_id, state) in states {
-            if state.finished {
-                continue;
-            }
+            let terminal = state.terminal_status.is_some();
             let pending_files: Vec<_> = state
                 .pending
                 .into_iter()
@@ -184,6 +152,9 @@ impl Journal {
                     destination_path,
                 })
                 .collect();
+            if terminal && pending_files.is_empty() {
+                continue;
+            }
             let mut temp_files = Vec::new();
             for pending in &pending_files {
                 temp_files.extend(find_temp_files(
@@ -204,13 +175,221 @@ impl Journal {
         recoverable.sort_by(|a, b| a.session_id.cmp(&b.session_id));
         Ok(recoverable)
     }
+
+    fn read_session_states(&self) -> Result<HashMap<String, SessionState>, JournalError> {
+        let file = File::open(&self.path).map_err(|source| JournalError::Io {
+            path: self.path.clone(),
+            source,
+        })?;
+        let mut reader = BufReader::new(file);
+        let mut states: HashMap<String, SessionState> = HashMap::new();
+        let mut line = Vec::new();
+        let mut line_number = 0;
+        loop {
+            line.clear();
+            let bytes_read =
+                reader
+                    .read_until(b'\n', &mut line)
+                    .map_err(|source| JournalError::Io {
+                        path: self.path.clone(),
+                        source,
+                    })?;
+            if bytes_read == 0 {
+                break;
+            }
+            line_number += 1;
+            if !line.ends_with(b"\n") {
+                break;
+            }
+            line.pop();
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            if line.iter().all(u8::is_ascii_whitespace) {
+                continue;
+            }
+            let event: JournalEvent =
+                serde_json::from_slice(&line).map_err(|source| JournalError::Json {
+                    line: line_number,
+                    source,
+                })?;
+            match event {
+                JournalEvent::SessionStarted {
+                    session_id,
+                    session_tag,
+                    destination_root,
+                    ..
+                } => {
+                    if states.contains_key(&session_id) {
+                        return Err(inconsistent(
+                            line_number,
+                            format!("session {session_id} started more than once"),
+                        ));
+                    }
+                    states.insert(
+                        session_id,
+                        SessionState {
+                            session_tag,
+                            destination_root,
+                            pending: BTreeMap::new(),
+                            terminal_status: None,
+                        },
+                    );
+                }
+                JournalEvent::FileStarted {
+                    session_id,
+                    source_path,
+                    destination_path,
+                } => {
+                    let state = states.get_mut(&session_id).ok_or_else(|| {
+                        inconsistent(
+                            line_number,
+                            format!("file started for unknown session {session_id}"),
+                        )
+                    })?;
+                    if state.terminal_status.is_some() {
+                        return Err(inconsistent(
+                            line_number,
+                            format!("file started after session {session_id} finished"),
+                        ));
+                    }
+                    // Copy retries can start a new destination after a race with
+                    // another writer. Keep the latest attempt as the recovery target.
+                    state.pending.insert(source_path, destination_path);
+                }
+                JournalEvent::FileFinished {
+                    session_id,
+                    source_path,
+                } => {
+                    let state = states.get_mut(&session_id).ok_or_else(|| {
+                        inconsistent(
+                            line_number,
+                            format!("file finished for unknown session {session_id}"),
+                        )
+                    })?;
+                    if state.terminal_status.is_some() {
+                        return Err(inconsistent(
+                            line_number,
+                            format!("file finished after session {session_id} finished"),
+                        ));
+                    }
+                    // Legacy journals emitted finishes for skipped files without a start.
+                    state.pending.remove(&source_path);
+                }
+                JournalEvent::SessionFinished {
+                    session_id, status, ..
+                } => {
+                    if !matches!(
+                        status.as_str(),
+                        "completed" | "completed_with_errors" | "cancelled" | "failed"
+                    ) {
+                        return Err(inconsistent(
+                            line_number,
+                            format!("unknown terminal status {status:?}"),
+                        ));
+                    }
+                    let state = states.get_mut(&session_id).ok_or_else(|| {
+                        inconsistent(
+                            line_number,
+                            format!("unknown session {session_id} finished"),
+                        )
+                    })?;
+                    if state.terminal_status.replace(status).is_some() {
+                        return Err(inconsistent(
+                            line_number,
+                            format!("session {session_id} finished more than once"),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(states)
+    }
+
+    #[cfg(test)]
+    fn with_output(path: PathBuf, output: impl JournalOutput + 'static) -> Self {
+        Self {
+            path,
+            writer: Mutex::new(Box::new(output)),
+            poisoned: AtomicBool::new(false),
+        }
+    }
 }
 
 struct SessionState {
     session_tag: String,
     destination_root: PathBuf,
     pending: BTreeMap<PathBuf, PathBuf>,
-    finished: bool,
+    terminal_status: Option<String>,
+}
+
+fn inconsistent(line: usize, detail: String) -> JournalError {
+    JournalError::Inconsistent { line, detail }
+}
+
+fn truncate_unterminated_tail(file: &File, path: &Path) -> Result<(), JournalError> {
+    const CHUNK_SIZE: u64 = 8192;
+    let len = file
+        .metadata()
+        .map_err(|source| JournalError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?
+        .len();
+    if len == 0 {
+        return Ok(());
+    }
+
+    let mut reader = File::open(path).map_err(|source| JournalError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    reader
+        .seek(SeekFrom::Start(len - 1))
+        .map_err(|source| JournalError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    let mut last_byte = [0];
+    reader
+        .read_exact(&mut last_byte)
+        .map_err(|source| JournalError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    if last_byte[0] == b'\n' {
+        return Ok(());
+    }
+
+    let mut end = len;
+    while end > 0 {
+        let start = end.saturating_sub(CHUNK_SIZE);
+        let mut chunk = vec![0; (end - start) as usize];
+        reader
+            .seek(SeekFrom::Start(start))
+            .and_then(|_| reader.read_exact(&mut chunk))
+            .map_err(|source| JournalError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        if let Some(newline) = chunk.iter().rposition(|byte| *byte == b'\n') {
+            file.set_len(start + newline as u64 + 1)
+                .and_then(|_| file.sync_data())
+                .map_err(|source| JournalError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                })?;
+            return Ok(());
+        }
+        end = start;
+    }
+
+    file.set_len(0)
+        .and_then(|_| file.sync_data())
+        .map_err(|source| JournalError::Io {
+            path: path.to_path_buf(),
+            source,
+        })
 }
 
 fn find_temp_files(destination: &Path, session_tag: &str) -> Result<Vec<PathBuf>, JournalError> {
@@ -253,6 +432,7 @@ fn find_temp_files(destination: &Path, session_tag: &str) -> Result<Vec<PathBuf>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
 
     fn start(session_id: &str, tag: &str, destination_root: &Path) -> JournalEvent {
         JournalEvent::SessionStarted {
@@ -296,6 +476,126 @@ mod tests {
     }
 
     #[test]
+    fn terminal_error_sessions_keep_pending_files_discoverable_idempotently() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("destination");
+        let target_dir = root.join("2026/11");
+        fs::create_dir_all(&target_dir).unwrap();
+        let target = target_dir.join("a.arw");
+        let leftover = target_dir.join(".a.arw.rawimp-session-1-a.part");
+        fs::write(&leftover, b"partial").unwrap();
+
+        let journal = Journal::open(&temp.path().join("recovery.jsonl")).unwrap();
+        journal
+            .append(&start("session-1", "session-1", &root))
+            .unwrap();
+        journal
+            .append(&JournalEvent::FileStarted {
+                session_id: "session-1".into(),
+                source_path: PathBuf::from("/source/a.arw"),
+                destination_path: target,
+            })
+            .unwrap();
+        journal
+            .append(&JournalEvent::SessionFinished {
+                session_id: "session-1".into(),
+                status: "completed_with_errors".into(),
+                ended_at: "2026-11-08T10:01:00Z".into(),
+            })
+            .unwrap();
+
+        let first = journal.recoverable_sessions().unwrap();
+        let second = journal.recoverable_sessions().unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].pending_files.len(), 1);
+        assert_eq!(first[0].temp_files, vec![leftover.clone()]);
+        assert!(leftover.exists());
+    }
+
+    #[test]
+    fn final_rename_without_finish_event_is_reported_without_mutation() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("destination");
+        let target = root.join("a.arw");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&target, b"fully copied").unwrap();
+
+        let journal = Journal::open(&temp.path().join("recovery.jsonl")).unwrap();
+        journal.append(&start("crash", "crash", &root)).unwrap();
+        journal
+            .append(&JournalEvent::FileStarted {
+                session_id: "crash".into(),
+                source_path: PathBuf::from("/source/a.arw"),
+                destination_path: target.clone(),
+            })
+            .unwrap();
+
+        let first = journal.recoverable_sessions().unwrap();
+        let second = journal.recoverable_sessions().unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].pending_files.len(), 1);
+        assert!(first[0].temp_files.is_empty());
+        assert_eq!(fs::read(target).unwrap(), b"fully copied");
+    }
+
+    #[test]
+    fn opening_truncates_a_torn_tail_before_accepting_new_events() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("recovery.jsonl");
+        let first = serde_json::to_vec(&start("first", "first", temp.path())).unwrap();
+        let mut bytes = first;
+        bytes.push(b'\n');
+        bytes.extend_from_slice(b"{\"event\":\"file_started\"");
+        fs::write(&path, bytes).unwrap();
+
+        let journal = Journal::open(&path).unwrap();
+        assert_eq!(journal.recoverable_sessions().unwrap().len(), 1);
+        journal
+            .append(&start("second", "second", temp.path()))
+            .unwrap();
+
+        let reopened = Journal::open(&path).unwrap();
+        let recoverable = reopened.recoverable_sessions().unwrap();
+        assert_eq!(recoverable.len(), 2);
+        assert_eq!(recoverable[0].session_id, "first");
+        assert_eq!(recoverable[1].session_id, "second");
+    }
+
+    struct FailsDuringSync(Vec<u8>);
+
+    impl Write for FailsDuringSync {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.0.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl JournalOutput for FailsDuringSync {
+        fn sync_data(&self) -> io::Result<()> {
+            Err(io::Error::other("injected sync failure"))
+        }
+    }
+
+    #[test]
+    fn failed_append_poisons_the_journal_instead_of_concatenating_records() {
+        let journal = Journal::with_output(PathBuf::from("injected"), FailsDuringSync(Vec::new()));
+        assert!(matches!(
+            journal.append(&start("one", "one", Path::new("/destination"))),
+            Err(JournalError::Io { .. })
+        ));
+        assert!(matches!(
+            journal.append(&start("two", "two", Path::new("/destination"))),
+            Err(JournalError::Poisoned { .. })
+        ));
+    }
+
+    #[test]
     fn completed_sessions_are_not_reported_for_recovery() {
         let temp = tempfile::tempdir().unwrap();
         let journal = Journal::open(&temp.path().join("recovery.jsonl")).unwrap();
@@ -320,5 +620,64 @@ mod tests {
             journal.recoverable_sessions(),
             Err(JournalError::Json { line: 1, .. })
         ));
+    }
+
+    #[test]
+    fn file_finished_for_unknown_session_is_reported() {
+        let temp = tempfile::tempdir().unwrap();
+        let journal = Journal::open(&temp.path().join("recovery.jsonl")).unwrap();
+        journal
+            .append(&JournalEvent::FileFinished {
+                session_id: "missing".into(),
+                source_path: PathBuf::from("/source/a.arw"),
+            })
+            .unwrap();
+        assert!(matches!(
+            journal.recoverable_sessions(),
+            Err(JournalError::Inconsistent { line: 1, .. })
+        ));
+    }
+
+    #[test]
+    fn retry_start_updates_pending_target_and_skip_finishes_the_file() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("destination");
+        let journal = Journal::open(&temp.path().join("recovery.jsonl")).unwrap();
+        journal
+            .append(&start("duplicate", "duplicate", &root))
+            .unwrap();
+        let source = PathBuf::from("/source/a.arw");
+        journal
+            .append(&JournalEvent::FileStarted {
+                session_id: "duplicate".into(),
+                source_path: source.clone(),
+                destination_path: root.join("a.arw"),
+            })
+            .unwrap();
+        let retry_target = root.join("a-1.arw");
+        journal
+            .append(&JournalEvent::FileStarted {
+                session_id: "duplicate".into(),
+                source_path: source.clone(),
+                destination_path: retry_target.clone(),
+            })
+            .unwrap();
+        let pending = journal.recoverable_sessions().unwrap();
+        assert_eq!(pending[0].pending_files[0].destination_path, retry_target);
+
+        journal
+            .append(&JournalEvent::FileFinished {
+                session_id: "duplicate".into(),
+                source_path: source,
+            })
+            .unwrap();
+        journal
+            .append(&JournalEvent::SessionFinished {
+                session_id: "duplicate".into(),
+                status: "completed".into(),
+                ended_at: "2026-11-08T10:01:00Z".into(),
+            })
+            .unwrap();
+        assert!(journal.recoverable_sessions().unwrap().is_empty());
     }
 }

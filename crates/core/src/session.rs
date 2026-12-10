@@ -7,6 +7,7 @@
 //! has finished (master prompt §6).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -621,6 +622,7 @@ impl ImportSession {
         let journal_ref = &journal;
         let sid = session_id.clone();
         let journal_errors = Mutex::new(Vec::new());
+        let journal_start_failed = AtomicBool::new(false);
         let observer = |event: EngineEvent| {
             let mut append_error = None;
             match &event {
@@ -636,15 +638,22 @@ impl ImportSession {
                     }) {
                         tracing::error!(error = %e, "journal write failed");
                         append_error = Some(format!("file start: {e}"));
+                        journal_start_failed.store(true, Ordering::SeqCst);
+                        control.cancel();
                     }
                 }
                 EngineEvent::FileFinished { result, .. } => {
-                    if let Err(e) = journal_ref.append(&JournalEvent::FileFinished {
-                        session_id: sid.clone(),
-                        source_path: result.source.clone(),
-                    }) {
-                        tracing::error!(error = %e, "journal write failed");
-                        append_error = Some(format!("file finish: {e}"));
+                    if matches!(
+                        &result.outcome,
+                        Outcome::Imported { .. } | Outcome::Skipped { .. }
+                    ) {
+                        if let Err(e) = journal_ref.append(&JournalEvent::FileFinished {
+                            session_id: sid.clone(),
+                            source_path: result.source.clone(),
+                        }) {
+                            tracing::error!(error = %e, "journal write failed");
+                            append_error = Some(format!("file finish: {e}"));
+                        }
                     }
                 }
                 _ => {}
@@ -664,7 +673,7 @@ impl ImportSession {
         // file has been accounted for (see `record_import_history` below).
         let copy_outcome = run_import_with_history(&job, &mut history, &control, &observer);
 
-        let summary = match copy_outcome {
+        let mut summary = match copy_outcome {
             Ok(summary) => summary,
             Err(other) => {
                 // Preflight (content-duplicate lookup) failed before any
@@ -684,6 +693,11 @@ impl ImportSession {
                 return;
             }
         };
+        if journal_start_failed.load(Ordering::SeqCst)
+            && self.lock().state != ImportState::Cancelling
+        {
+            summary.end = RunEnd::CompletedWithErrors;
+        }
 
         // Every file has been transferred (imported, skipped, failed, or
         // left `NotProcessed` by a cancellation). Enter `Finalizing` before
