@@ -40,33 +40,40 @@ pub fn stable_file_identity(metadata: &std::fs::Metadata) -> Option<String> {
 ///    macOS `renamex_np(RENAME_EXCL)`, Windows `MoveFileExW` without
 ///    `MOVEFILE_REPLACE_EXISTING`);
 /// 2. if the filesystem does not support it: `hard_link` + remove source;
-/// 3. if hard links are unsupported too (e.g. exFAT, FAT32): existence check
-///    followed by a plain rename. Step 3 has a small race window against
-///    *other processes* creating the same name; within RAW Importer, names are
-///    reserved before copying, so concurrent workers cannot collide.
+/// 3. if hard links are unsupported too, fail closed rather than risk replacing
+///    a destination created concurrently by another process.
 pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
-    match native_rename_noreplace(from, to) {
-        Ok(()) => return Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
-        Err(e) if !is_unsupported(&e) => return Err(e),
-        Err(_) => {}
+    rename_noreplace_with(from, to, native_rename_noreplace, hard_link_path)
+}
+
+fn rename_noreplace_with(
+    from: &Path,
+    to: &Path,
+    native_rename: fn(&Path, &Path) -> io::Result<()>,
+    hard_link: fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    match native_rename(from, to) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+        Err(e) if !is_unsupported(&e) => Err(e),
+        Err(_) => match hard_link(from, to) {
+            Ok(()) => std::fs::remove_file(from),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+            Err(e) if !is_unsupported(&e) => Err(e),
+            Err(unsupported) => match to.symlink_metadata() {
+                Ok(_) => Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "destination already exists",
+                )),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Err(unsupported),
+                Err(error) => Err(error),
+            },
+        },
     }
-    match std::fs::hard_link(from, to) {
-        Ok(()) => {
-            std::fs::remove_file(from)?;
-            return Ok(());
-        }
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
-        Err(e) if !is_unsupported(&e) => return Err(e),
-        Err(_) => {}
-    }
-    if to.symlink_metadata().is_ok() {
-        return Err(io::Error::new(
-            io::ErrorKind::AlreadyExists,
-            "destination already exists",
-        ));
-    }
-    std::fs::rename(from, to)
+}
+
+fn hard_link_path(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::hard_link(from, to)
 }
 
 fn is_unsupported(e: &io::Error) -> bool {
@@ -148,15 +155,18 @@ fn native_rename_noreplace(_from: &Path, _to: &Path) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
-/// Flushes directory metadata (new entry) to disk where the OS supports it.
-/// Failures are ignored: not every filesystem allows opening directories.
-pub fn sync_dir(dir: &Path) {
+/// Flushes directory metadata where the OS exposes this operation.
+/// Other platforms return success without an additional directory flush.
+pub fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
-    if let Ok(f) = std::fs::File::open(dir) {
-        let _ = f.sync_all();
+    {
+        std::fs::File::open(dir)?.sync_all()
     }
     #[cfg(not(unix))]
-    let _ = dir;
+    {
+        let _ = dir;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -185,6 +195,30 @@ mod tests {
         rename_noreplace(&a, &b).unwrap();
         assert!(!a.exists());
         assert_eq!(std::fs::read(&b).unwrap(), b"x");
+    }
+
+    #[test]
+    fn unsupported_no_replace_operations_fail_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        let destination = dir.path().join("destination");
+        std::fs::write(&source, b"source").unwrap();
+
+        fn unsupported(_: &Path, _: &Path) -> io::Result<()> {
+            Err(io::Error::from(io::ErrorKind::Unsupported))
+        }
+        let error =
+            rename_noreplace_with(&source, &destination, unsupported, unsupported).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+        assert!(!destination.exists());
+        assert_eq!(std::fs::read(&source).unwrap(), b"source");
+
+        std::fs::write(&destination, b"existing").unwrap();
+        let error =
+            rename_noreplace_with(&source, &destination, unsupported, unsupported).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&destination).unwrap(), b"existing");
+        assert_eq!(std::fs::read(&source).unwrap(), b"source");
     }
 
     #[cfg(unix)]

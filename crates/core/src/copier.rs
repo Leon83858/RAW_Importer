@@ -10,7 +10,7 @@
 //! The source file is opened read-only and never modified or deleted.
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -178,16 +178,7 @@ pub fn copy_file(
             }
         }
 
-        platform::rename_noreplace(&temp, final_path).map_err(|e| {
-            if e.kind() == std::io::ErrorKind::AlreadyExists {
-                CoreError::DestinationExists(final_path.to_path_buf())
-            } else {
-                CoreError::io(final_path, e)
-            }
-        })?;
-        if let Some(dir) = final_path.parent() {
-            platform::sync_dir(dir);
-        }
+        finalize_temp_file(&temp, final_path, platform::sync_dir)?;
         Ok(CopyReport {
             bytes: written,
             sha256,
@@ -198,6 +189,24 @@ pub fn copy_file(
         discard(&temp);
     }
     result
+}
+
+fn finalize_temp_file(
+    temp: &Path,
+    final_path: &Path,
+    sync_directory: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<()> {
+    platform::rename_noreplace(temp, final_path).map_err(|error| {
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            CoreError::DestinationExists(final_path.to_path_buf())
+        } else {
+            CoreError::io(final_path, error)
+        }
+    })?;
+    if let Some(dir) = final_path.parent() {
+        sync_directory(dir).map_err(|error| CoreError::io(dir, error))?;
+    }
+    Ok(())
 }
 
 /// Streams a file through SHA-256 with bounded memory.
@@ -298,6 +307,22 @@ mod tests {
         assert!(matches!(err, CoreError::Cancelled));
         assert!(!dst.exists());
         assert!(leftovers(t.path()).is_empty());
+    }
+
+    #[test]
+    fn directory_sync_failure_is_reported_after_the_final_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let temp = dir.path().join(".a.arw.rawimp-session.part");
+        let destination = dir.path().join("a.arw");
+        std::fs::write(&temp, b"copied data").unwrap();
+
+        let result = finalize_temp_file(&temp, &destination, |_| {
+            Err(io::Error::other("injected directory sync failure"))
+        });
+
+        assert!(result.is_err());
+        assert!(!temp.exists());
+        assert_eq!(std::fs::read(destination).unwrap(), b"copied data");
     }
 
     #[test]

@@ -274,12 +274,12 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), SettingsError> {
     let temporary = parent.join(format!(".{name}.tmp-{}-{nonce}", std::process::id()));
     let result = write_new_file(&temporary, &bytes)
         .and_then(|_| fs::rename(&temporary, path).map_err(|e| io_error(path, e)));
-    if result.is_err() {
+    if let Err(error) = result {
         let _ = fs::remove_file(&temporary);
-    } else {
-        crate::platform::sync_dir(parent);
+        return Err(error);
     }
-    result
+    crate::platform::sync_dir(parent).map_err(|error| io_error(parent, error))?;
+    Ok(())
 }
 
 fn write_new_file(path: &Path, bytes: &[u8]) -> Result<(), SettingsError> {
