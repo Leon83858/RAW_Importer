@@ -21,6 +21,12 @@ pub enum ImportState {
     PreviewReady,
     PreparingImport,
     Importing,
+    /// All files have been transferred; recovery journal and SQLite history
+    /// are still being written. Distinct from `Importing` so the GUI does
+    /// not appear stuck once byte progress reaches 100 % while the backend
+    /// is still persisting results (master prompt P1 fix, see
+    /// `ImportSession::run`).
+    Finalizing,
     Pausing,
     Paused,
     Cancelling,
@@ -43,7 +49,12 @@ pub enum Command {
     Resume,
     Cancel,
     CancelReached,
-    Finish { with_errors: bool },
+    /// All files have been transferred (successfully, with errors, or
+    /// cancelled); history/journal persistence is about to start.
+    Finalize,
+    Finish {
+        with_errors: bool,
+    },
     Fail,
     Reset,
 }
@@ -65,6 +76,7 @@ impl ImportState {
             ImportState::Scanning
                 | ImportState::PreparingImport
                 | ImportState::Importing
+                | ImportState::Finalizing
                 | ImportState::Pausing
                 | ImportState::Paused
                 | ImportState::Cancelling
@@ -91,8 +103,14 @@ pub fn transition(from: ImportState, cmd: Command) -> Result<ImportState> {
         (S::Scanning, C::Cancel) => S::Cancelling,
         (S::PreparingImport | S::Importing | S::Pausing | S::Paused, C::Cancel) => S::Cancelling,
         (S::Cancelling, C::CancelReached) => S::Cancelled,
-        (S::Importing | S::Pausing, C::Finish { with_errors: false }) => S::Completed,
-        (S::Importing | S::Pausing, C::Finish { with_errors: true }) => S::CompletedWithErrors,
+        // All files have been transferred (completed, with errors, or
+        // cancelled): persist history/journal before reporting a terminal
+        // state, so `Completed` is only ever reached once that persistence
+        // has actually succeeded.
+        (S::Importing | S::Pausing | S::Cancelling, C::Finalize) => S::Finalizing,
+        (S::Finalizing, C::Finish { with_errors: false }) => S::Completed,
+        (S::Finalizing, C::Finish { with_errors: true }) => S::CompletedWithErrors,
+        (S::Finalizing, C::CancelReached) => S::Cancelled,
         (s, C::Fail) if s.is_busy() => S::Failed,
         (s, C::Reset) if !s.is_busy() => S::Idle,
         _ => {
@@ -154,13 +172,14 @@ mod tests {
     use super::*;
     use ImportState as S;
 
-    const ALL_STATES: [S; 13] = [
+    const ALL_STATES: [S; 14] = [
         S::Idle,
         S::Scanning,
         S::ScanCompleted,
         S::PreviewReady,
         S::PreparingImport,
         S::Importing,
+        S::Finalizing,
         S::Pausing,
         S::Paused,
         S::Cancelling,
@@ -183,6 +202,7 @@ mod tests {
             Resume,
             Cancel,
             CancelReached,
+            Finalize,
             Finish { with_errors: false },
             Finish { with_errors: true },
             Fail,
@@ -202,11 +222,59 @@ mod tests {
             Command::Pause,
             Command::PauseReached,
             Command::Resume,
+            Command::Finalize,
             Command::Finish { with_errors: true },
         ] {
             s = transition(s, c).unwrap();
         }
         assert_eq!(s, S::CompletedWithErrors);
+    }
+
+    #[test]
+    fn completed_is_only_reachable_through_finalizing() {
+        // AC for the "100% but not done yet" fix: byte/file transfer
+        // finishing (`Importing`) must not by itself produce a terminal
+        // state; `Finalize` (history/journal persistence) is mandatory
+        // in between.
+        assert!(transition(S::Importing, Command::Finish { with_errors: false }).is_err());
+        assert!(transition(S::Importing, Command::Finish { with_errors: true }).is_err());
+        assert!(transition(S::Pausing, Command::Finish { with_errors: false }).is_err());
+
+        let finalizing = transition(S::Importing, Command::Finalize).unwrap();
+        assert_eq!(finalizing, S::Finalizing);
+        assert_eq!(
+            transition(finalizing, Command::Finish { with_errors: false }).unwrap(),
+            S::Completed
+        );
+        assert_eq!(
+            transition(finalizing, Command::Finish { with_errors: true }).unwrap(),
+            S::CompletedWithErrors
+        );
+    }
+
+    #[test]
+    fn cancelled_import_is_finalized_before_becoming_cancelled() {
+        // A cancel requested during `Importing` reaches `Cancelling`
+        // immediately (workers are asked to stop), but the terminal
+        // `Cancelled` state still waits for the finalizing phase, so
+        // partial results are persisted before the GUI calls it done.
+        let cancelling = transition(S::Importing, Command::Cancel).unwrap();
+        assert_eq!(cancelling, S::Cancelling);
+        assert!(transition(cancelling, Command::CancelReached).is_ok());
+        let finalizing = transition(cancelling, Command::Finalize).unwrap();
+        assert_eq!(finalizing, S::Finalizing);
+        assert_eq!(
+            transition(finalizing, Command::CancelReached).unwrap(),
+            S::Cancelled
+        );
+    }
+
+    #[test]
+    fn finalizing_is_busy_and_cannot_be_cancelled_or_reset() {
+        assert!(ImportState::Finalizing.is_busy());
+        assert!(!ImportState::Finalizing.is_terminal());
+        assert!(transition(S::Finalizing, Command::Cancel).is_err());
+        assert!(transition(S::Finalizing, Command::Reset).is_err());
     }
 
     #[test]
@@ -234,7 +302,13 @@ mod tests {
         }
         // Guard against accidentally widening the table. All 38 transitions
         // were reviewed on 2026-11-08 (see IMPLEMENTATION_PLAN.md AC-10).
-        assert_eq!(allowed, 38);
+        // On 2026-12-10 the direct `Importing|Pausing -> Completed` and
+        // `Importing|Pausing -> CompletedWithErrors` transitions (4) were
+        // replaced by `Importing|Pausing|Cancelling -> Finalizing` (3) plus
+        // `Finalizing -> {Completed, CompletedWithErrors, Cancelled}` (3)
+        // plus one extra `Fail` source now that `Finalizing` is busy (1):
+        // 38 - 4 + 3 + 3 + 1 = 41.
+        assert_eq!(allowed, 41);
     }
 
     #[test]

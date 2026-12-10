@@ -160,6 +160,7 @@ export const de: Messages = {
     preview_ready: "Vorschau bereit",
     preparing_import: "Import wird vorbereitet …",
     importing: "Import läuft",
+    finalizing: "Import wird abgeschlossen …",
     pausing: "Wird pausiert …",
     paused: "Pausiert",
     cancelling: "Wird abgebrochen …",

@@ -160,6 +160,7 @@ export const nl: Messages = {
     preview_ready: "Voorbeeld gereed",
     preparing_import: "Import wordt voorbereid…",
     importing: "Bezig met importeren",
+    finalizing: "Wordt afgerond…",
     pausing: "Wordt gepauzeerd…",
     paused: "Gepauzeerd",
     cancelling: "Wordt geannuleerd…",

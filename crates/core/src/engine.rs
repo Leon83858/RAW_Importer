@@ -126,18 +126,16 @@ pub struct ImportSessionContext {
     pub started_at: String,
 }
 
+/// Error from the file-transfer phase (preflight content-duplicate lookups
+/// and the copy loop itself). History *write* failures are reported
+/// separately by [`record_import_history`], since persisting results is a
+/// distinct phase from transferring files (see `ImportSession::run`).
 #[derive(Debug, thiserror::Error)]
 pub enum ImportRunError {
     #[error(transparent)]
     History(#[from] HistoryError),
     #[error(transparent)]
     Duplicate(#[from] ContentDuplicateError),
-    #[error("import finished, but its results could not be saved to history: {source}")]
-    HistoryWrite {
-        summary: Box<RunSummary>,
-        #[source]
-        source: HistoryError,
-    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -273,10 +271,18 @@ pub fn run_import(
 
 /// Runs a job after hash-based duplicate preflight using the supplied SQLite store.
 /// Preflight is deterministic and completes before copy workers start.
+///
+/// This only transfers files; it does not persist the session to history.
+/// Once every file has been transferred (imported, skipped, failed, or left
+/// `NotProcessed` by a cancellation), call [`record_import_history`]
+/// separately to persist the result. Splitting the two keeps "file transfer
+/// progress" (tracked per-file via `observer`) and "session finalization"
+/// (a single bulk write with no per-file progress) distinct, so a caller can
+/// report an explicit finalizing phase in between instead of appearing
+/// stuck once the last byte has been copied.
 pub fn run_import_with_history(
     job: &ImportJob,
     history: &mut HistoryStore,
-    session: &ImportSessionContext,
     control: &Control,
     observer: &(dyn Fn(EngineEvent) + Sync),
 ) -> Result<RunSummary, ImportRunError> {
@@ -336,17 +342,23 @@ pub fn run_import_with_history(
         }
     }
     let summary = run_import_inner(job, control, observer, preflight_outcomes, duplicate_checks);
-    let history_result = history_session(job, session, &summary).and_then(|history_session| {
-        let files = history_files(job, &summary);
-        history.record_session(&history_session, &files)
-    });
-    if let Err(source) = history_result {
-        return Err(ImportRunError::HistoryWrite {
-            summary: Box::new(summary.clone()),
-            source,
-        });
-    }
     Ok(summary)
+}
+
+/// Persists an already-finished [`RunSummary`] (from
+/// [`run_import_with_history`]) to the history database: one session row and
+/// one row per file, written in a single transaction. Kept separate from the
+/// copy loop so callers can report a distinct "finalizing" phase for this
+/// bulk, no-per-file-progress write (see [`run_import_with_history`]).
+pub fn record_import_history(
+    history: &mut HistoryStore,
+    job: &ImportJob,
+    session: &ImportSessionContext,
+    summary: &RunSummary,
+) -> Result<(), HistoryError> {
+    let history_session = history_session(job, session, summary)?;
+    let files = history_files(job, summary);
+    history.record_session(&history_session, &files)
 }
 
 fn history_session(
@@ -620,4 +632,281 @@ pub fn planned_dir(
         file.file_name(),
         structure,
     )?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::destination::Layout;
+    use std::time::SystemTime;
+    use tempfile::tempdir;
+
+    /// `Flat` layout and a shared `modified` time keep destination
+    /// assertions a plain, non-recursive directory listing.
+    fn scanned(path: PathBuf) -> ScannedFile {
+        let size = std::fs::metadata(&path).unwrap().len();
+        ScannedFile {
+            path,
+            rel_dir: PathBuf::new(),
+            size,
+            modified: Some(SystemTime::now()),
+            created: None,
+        }
+    }
+
+    fn job(destination_root: PathBuf, files: Vec<ScannedFile>) -> ImportJob {
+        ImportJob {
+            destination_root,
+            files,
+            structure: StructureOptions {
+                layout: Layout::Flat,
+                ..StructureOptions::default()
+            },
+            date_policy: DatePolicy::default(),
+            duplicate_settings: DuplicateSettings::default(),
+            conflict: ConflictPolicy::Rename,
+            copy: CopyOptions {
+                session_tag: "test".into(),
+                ..CopyOptions::default()
+            },
+            parallelism: Parallelism::Sequential,
+        }
+    }
+
+    fn context(session_id: &str, source_root: PathBuf) -> ImportSessionContext {
+        ImportSessionContext {
+            session_id: session_id.into(),
+            source_root,
+            started_at: "2026-01-01T00:00:00Z".into(),
+        }
+    }
+
+    /// Many small files (requirement: regression coverage for "viele kleine
+    /// Dateien"). All must be imported and counted; `record_import_history`
+    /// persists them in the one bulk write that happens after the copy loop.
+    #[test]
+    fn copies_many_small_files_and_counts_them_all() {
+        let temp = tempdir().unwrap();
+        let source_dir = temp.path().join("source");
+        let dest_dir = temp.path().join("dest");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        let files: Vec<_> = (0..50)
+            .map(|i| {
+                let path = source_dir.join(format!("f{i:03}.arw"));
+                std::fs::write(&path, format!("payload-{i}")).unwrap();
+                scanned(path)
+            })
+            .collect();
+
+        let mut history = HistoryStore::open(&temp.path().join("history.sqlite")).unwrap();
+        let j = job(dest_dir.clone(), files);
+        let control = Control::new();
+        let summary = run_import_with_history(&j, &mut history, &control, &|_event| {}).unwrap();
+
+        assert_eq!(summary.counters.total, 50);
+        assert_eq!(summary.counters.imported, 50);
+        assert_eq!(summary.counters.failed, 0);
+        assert_eq!(summary.end, RunEnd::Completed);
+        assert_eq!(std::fs::read_dir(&dest_dir).unwrap().count(), 50);
+
+        let context = context("many-small-files", source_dir);
+        record_import_history(&mut history, &j, &context, &summary).unwrap();
+        let session = history.get_session("many-small-files").unwrap().unwrap();
+        assert_eq!(session.imported_files, 50);
+        assert_eq!(history.list_files("many-small-files").unwrap().len(), 50);
+    }
+
+    /// Large file (requirement: regression coverage for "große Dateien"). A
+    /// 3 MiB file at the default 1 MiB buffer must report progress in more
+    /// than one `Bytes` step, proving byte progress is independent of (and
+    /// precedes) the single `FileFinished`/finalization step.
+    #[test]
+    fn large_file_reports_incremental_byte_progress_before_finishing() {
+        let temp = tempdir().unwrap();
+        let source_dir = temp.path().join("source");
+        let dest_dir = temp.path().join("dest");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        let path = source_dir.join("big.arw");
+        let payload = vec![0xABu8; 3 * crate::copier::DEFAULT_BUFFER];
+        std::fs::write(&path, &payload).unwrap();
+        let file = scanned(path);
+        let file_size = file.size;
+
+        let mut history = HistoryStore::open(&temp.path().join("history.sqlite")).unwrap();
+        let j = job(dest_dir.clone(), vec![file]);
+        let control = Control::new();
+
+        let chunk_count = Mutex::new(0u64);
+        let bytes_seen = Mutex::new(0u64);
+        let bytes_at_finish = Mutex::new(None::<u64>);
+        let summary = run_import_with_history(&j, &mut history, &control, &|event| match event {
+            EngineEvent::Bytes { delta } => {
+                *chunk_count.lock().unwrap() += 1;
+                *bytes_seen.lock().unwrap() += delta;
+            }
+            EngineEvent::FileFinished { .. } => {
+                // Captures the running total at the moment the file is
+                // reported done: it must already equal the full file size,
+                // proving byte progress never lags behind completion.
+                *bytes_at_finish.lock().unwrap() = Some(*bytes_seen.lock().unwrap());
+            }
+            _ => {}
+        })
+        .unwrap();
+
+        assert!(
+            *chunk_count.lock().unwrap() > 1,
+            "a 3 MiB file at a 1 MiB buffer must stream in multiple chunks"
+        );
+        assert_eq!(*bytes_seen.lock().unwrap(), file_size);
+        assert_eq!(*bytes_at_finish.lock().unwrap(), Some(file_size));
+        assert_eq!(summary.counters.imported, 1);
+        assert_eq!(summary.counters.bytes_done, file_size);
+    }
+
+    /// Parallel processing (requirement: regression coverage for "parallele
+    /// Verarbeitung"). Every file must be processed exactly once, regardless
+    /// of worker count.
+    #[test]
+    fn parallel_workers_process_every_file_exactly_once() {
+        let temp = tempdir().unwrap();
+        let source_dir = temp.path().join("source");
+        let dest_dir = temp.path().join("dest");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        let files: Vec<_> = (0..40)
+            .map(|i| {
+                let path = source_dir.join(format!("f{i:03}.arw"));
+                std::fs::write(&path, format!("payload-{i}")).unwrap();
+                scanned(path)
+            })
+            .collect();
+
+        let mut history = HistoryStore::open(&temp.path().join("history.sqlite")).unwrap();
+        let mut j = job(dest_dir.clone(), files);
+        j.parallelism = Parallelism::Manual(4);
+        let control = Control::new();
+        let summary = run_import_with_history(&j, &mut history, &control, &|_event| {}).unwrap();
+
+        assert_eq!(summary.counters.total, 40);
+        assert_eq!(summary.counters.imported, 40);
+        let mut sources: Vec<_> = summary.results.iter().map(|r| r.source.clone()).collect();
+        sources.sort();
+        sources.dedup();
+        assert_eq!(
+            sources.len(),
+            40,
+            "every source file must appear exactly once"
+        );
+        assert_eq!(std::fs::read_dir(&dest_dir).unwrap().count(), 40);
+    }
+
+    /// Content-duplicate detection (requirement: regression coverage for
+    /// "Hashing"). A byte-identical file already present at the planned
+    /// destination must be skipped, proving the preflight hashing step still
+    /// works after the copy/finalization split.
+    #[test]
+    fn content_duplicate_detection_skips_identical_file_before_copy() {
+        let temp = tempdir().unwrap();
+        let source_dir = temp.path().join("source");
+        let dest_dir = temp.path().join("dest");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        std::fs::create_dir_all(&dest_dir).unwrap();
+        let source_path = source_dir.join("dup.arw");
+        std::fs::write(&source_path, b"identical-bytes").unwrap();
+        let file = scanned(source_path);
+        // Pre-existing file with the same bytes under a different name, at
+        // the (flat) planned destination.
+        std::fs::write(dest_dir.join("already-there.arw"), b"identical-bytes").unwrap();
+
+        let mut history = HistoryStore::open(&temp.path().join("history.sqlite")).unwrap();
+        let mut j = job(dest_dir.clone(), vec![file]);
+        j.conflict = ConflictPolicy::SkipIdentical;
+        j.duplicate_settings = DuplicateSettings {
+            content_detection_enabled: true,
+            scopes: [DuplicateScope::DestinationDirectory].into_iter().collect(),
+            use_hash_cache: true,
+            force_rehash: false,
+        };
+        let control = Control::new();
+        let summary = run_import_with_history(&j, &mut history, &control, &|_event| {}).unwrap();
+
+        assert_eq!(summary.counters.skipped, 1);
+        assert_eq!(summary.counters.imported, 0);
+        assert!(matches!(
+            summary.results[0].outcome,
+            Outcome::Skipped {
+                reason: SkipReason::IdenticalContent,
+                ..
+            }
+        ));
+        // Only the pre-existing file is on disk; nothing new was copied.
+        assert_eq!(std::fs::read_dir(&dest_dir).unwrap().count(), 1);
+    }
+
+    /// Cancellation (requirement: regression coverage for "Abbruch").
+    /// Cancelling from inside the observer (deterministic, no sleeps) as
+    /// soon as the first file starts must stop further files from starting
+    /// and end the run as `Cancelled`, with the in-flight file reported as
+    /// `NotProcessed` rather than silently dropped.
+    #[test]
+    fn cancellation_stops_further_files_and_ends_the_run_as_cancelled() {
+        let temp = tempdir().unwrap();
+        let source_dir = temp.path().join("source");
+        let dest_dir = temp.path().join("dest");
+        std::fs::create_dir_all(&source_dir).unwrap();
+        let files: Vec<_> = (0..10)
+            .map(|i| {
+                let path = source_dir.join(format!("f{i:03}.arw"));
+                std::fs::write(&path, format!("payload-{i}")).unwrap();
+                scanned(path)
+            })
+            .collect();
+
+        let mut history = HistoryStore::open(&temp.path().join("history.sqlite")).unwrap();
+        let mut j = job(dest_dir.clone(), files);
+        j.parallelism = Parallelism::Sequential;
+        let control = Control::new();
+        let summary = run_import_with_history(&j, &mut history, &control, &|event| {
+            if matches!(event, EngineEvent::FileStarted { index: 0, .. }) {
+                control.cancel();
+            }
+        })
+        .unwrap();
+
+        assert_eq!(summary.end, RunEnd::Cancelled);
+        assert_eq!(summary.counters.imported, 0);
+        assert!(
+            summary
+                .results
+                .iter()
+                .any(|r| matches!(r.outcome, Outcome::NotProcessed)),
+            "at least the in-flight and all un-started files must be NotProcessed, got {:?}",
+            summary.results
+        );
+    }
+
+    /// History persistence errors (requirement: regression coverage for
+    /// "History-Fehler"). `record_import_history` must surface a write
+    /// failure instead of silently succeeding, so the caller (see
+    /// `ImportSession::run`) can report `CompletedWithErrors` instead of
+    /// `Completed`.
+    #[test]
+    fn record_import_history_rejects_a_duplicate_session_id() {
+        let temp = tempdir().unwrap();
+        let mut history = HistoryStore::open(&temp.path().join("history.sqlite")).unwrap();
+        let j = job(temp.path().join("dest"), Vec::new());
+        let context = context("fixed-session-id", temp.path().join("source"));
+        let summary = RunSummary {
+            end: RunEnd::Completed,
+            counters: Counters::default(),
+            results: Vec::new(),
+        };
+
+        record_import_history(&mut history, &j, &context, &summary).unwrap();
+        let repeat = record_import_history(&mut history, &j, &context, &summary);
+        assert!(
+            repeat.is_err(),
+            "writing the same session_id twice must fail, not overwrite silently"
+        );
+    }
 }

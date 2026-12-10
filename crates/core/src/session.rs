@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use crate::copier::CopyOptions;
 use crate::engine::{
-    planned_dir, run_import_with_history, EngineEvent, ImportJob, ImportRunError,
+    planned_dir, record_import_history, run_import_with_history, EngineEvent, ImportJob,
     ImportSessionContext, Outcome, RunEnd, RunSummary,
 };
 use crate::error::{CoreError, ErrorCode};
@@ -645,58 +645,85 @@ impl ImportSession {
             }
         };
 
-        let outcome = run_import_with_history(&job, &mut history, &context, &control, &observer);
-        let (summary, history_error) = match outcome {
-            Ok(summary) => (Some(summary), None),
-            Err(ImportRunError::HistoryWrite { summary, source }) => (
-                Some(*summary),
-                Some(format!("history could not be saved: {source}")),
-            ),
-            Err(other) => (None, Some(other.to_string())),
+        // File transfer only; history is persisted separately once every
+        // file has been accounted for (see `record_import_history` below).
+        let copy_outcome = run_import_with_history(&job, &mut history, &control, &observer);
+
+        let summary = match copy_outcome {
+            Ok(summary) => summary,
+            Err(other) => {
+                // Preflight (content-duplicate lookup) failed before any
+                // file was touched: nothing to finalize, fail directly.
+                let snap = {
+                    let mut inner = self.lock();
+                    let _ = Self::step(&mut inner, Command::Fail);
+                    inner.error = Some(SessionError::new(ErrorCode::Io, other.to_string()));
+                    let snap = snapshot_of(&self.shared, &inner);
+                    // Written while still holding the lock, so no concurrent
+                    // `snapshot()`/`session_state` caller can observe the
+                    // terminal state before the recovery journal reflects it.
+                    Self::finish_journal(&journal, &session_id, &snap);
+                    snap
+                };
+                notify(snap);
+                return;
+            }
         };
+
+        // Every file has been transferred (imported, skipped, failed, or
+        // left `NotProcessed` by a cancellation). Enter `Finalizing` before
+        // persisting results: this is what makes the GUI show a distinct
+        // "finishing up" state instead of appearing stuck once byte
+        // progress reaches 100 % while history/journal writes are still
+        // in flight.
+        {
+            let mut inner = self.lock();
+            if inner.state == ImportState::Paused {
+                // All files finished while paused (last ones were in flight).
+                let _ = Self::step(&mut inner, Command::Resume);
+            }
+            if summary.end == RunEnd::Cancelled && inner.state != ImportState::Cancelling {
+                let _ = Self::step(&mut inner, Command::Cancel);
+            }
+            let _ = Self::step(&mut inner, Command::Finalize);
+            // The last finished file is no longer "current" once nothing is
+            // actively copying.
+            if let Some(tracker) = inner.tracker.as_mut() {
+                tracker.progress.current_file = None;
+            }
+        }
+        notify(self.snapshot());
+
+        let history_error = record_import_history(&mut history, &job, &context, &summary)
+            .err()
+            .map(|source| format!("history could not be saved: {source}"));
 
         let snap = {
             let mut inner = self.lock();
-            match summary {
-                Some(summary) => {
-                    let progress = finish_progress(inner.tracker.as_mut(), &summary);
-                    let cmd = match summary.end {
-                        RunEnd::Cancelled => Command::CancelReached,
-                        RunEnd::CompletedWithErrors => Command::Finish { with_errors: true },
-                        RunEnd::Completed if history_error.is_some() => {
-                            Command::Finish { with_errors: true }
-                        }
-                        RunEnd::Completed => Command::Finish { with_errors: false },
-                    };
-                    if inner.state == ImportState::Paused {
-                        // All files finished while paused (last ones were in flight).
-                        let _ = Self::step(&mut inner, Command::Resume);
-                    }
-                    if cmd == Command::CancelReached && inner.state != ImportState::Cancelling {
-                        let _ = Self::step(&mut inner, Command::Cancel);
-                    }
-                    if let Err(e) = Self::step(&mut inner, cmd) {
-                        tracing::error!(error = %e, "unexpected end transition");
-                        let _ = Self::step(&mut inner, Command::Fail);
-                    }
-                    inner.result = Some(ImportResult {
-                        session_id: session_id.clone(),
-                        end: summary.end,
-                        progress,
-                        failures: failures_of(&summary),
-                        history_error: history_error.clone(),
-                    });
-                }
-                None => {
-                    let _ = Self::step(&mut inner, Command::Fail);
-                    inner.error = Some(SessionError::new(
-                        ErrorCode::Io,
-                        history_error.clone().unwrap_or_default(),
-                    ));
-                }
+            let progress = finish_progress(inner.tracker.as_mut(), &summary);
+            let cmd = finish_command(summary.end, history_error.is_some());
+            if let Err(e) = Self::step(&mut inner, cmd) {
+                tracing::error!(error = %e, "unexpected end transition");
+                let _ = Self::step(&mut inner, Command::Fail);
             }
-            snapshot_of(&self.shared, &inner)
+            inner.result = Some(ImportResult {
+                session_id: session_id.clone(),
+                end: summary.end,
+                progress,
+                failures: failures_of(&summary),
+                history_error: history_error.clone(),
+            });
+            let snap = snapshot_of(&self.shared, &inner);
+            // Same ordering as above: the journal is written while the
+            // terminal state is still only visible to this call, not to any
+            // other reader of `inner`.
+            Self::finish_journal(&journal, &session_id, &snap);
+            snap
         };
+        notify(snap);
+    }
+
+    fn finish_journal(journal: &Journal, session_id: &str, snap: &SessionSnapshot) {
         let status = match snap.state {
             ImportState::Completed => "completed",
             ImportState::CompletedWithErrors => "completed_with_errors",
@@ -704,13 +731,12 @@ impl ImportSession {
             _ => "failed",
         };
         if let Err(e) = journal.append(&JournalEvent::SessionFinished {
-            session_id,
+            session_id: session_id.to_string(),
             status: status.into(),
             ended_at: chrono::Utc::now().to_rfc3339(),
         }) {
             tracing::error!(error = %e, "journal write failed");
         }
-        notify(snap);
     }
 
     /// Updates progress; returns a snapshot if the GUI should be notified now.
@@ -839,6 +865,21 @@ fn snapshot_of(shared: &Shared, inner: &Inner) -> SessionSnapshot {
     }
 }
 
+/// Decides the `Finish` command once the finalizing phase (history write)
+/// has been attempted. `Completed` (without errors) is chosen exclusively
+/// when the run ended without errors *and* its results were actually,
+/// successfully persisted — a history write failure always downgrades a
+/// clean run to `CompletedWithErrors` instead of silently reporting
+/// `Completed`.
+fn finish_command(end: RunEnd, history_write_failed: bool) -> Command {
+    match end {
+        RunEnd::Cancelled => Command::CancelReached,
+        RunEnd::CompletedWithErrors => Command::Finish { with_errors: true },
+        RunEnd::Completed if history_write_failed => Command::Finish { with_errors: true },
+        RunEnd::Completed => Command::Finish { with_errors: false },
+    }
+}
+
 fn finish_progress(tracker: Option<&mut Tracker>, summary: &RunSummary) -> Progress {
     let c = &summary.counters;
     let mut p = tracker
@@ -882,4 +923,273 @@ fn new_session_id() -> String {
         now.format("%Y%m%dT%H%M%S"),
         (nanos ^ ((std::process::id() as u128) << 32)) as u32
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Parallelism;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use tempfile::tempdir;
+
+    fn new_test_session(dir: &Path) -> ImportSession {
+        ImportSession::new(SessionPaths {
+            history_db: dir.join("history.sqlite"),
+            journal: dir.join("journal.jsonl"),
+        })
+    }
+
+    /// `.arw` so the default `Settings` (legacy RAW-only selection) matches
+    /// every file without extra setup.
+    fn write_files(dir: &Path, count: usize, bytes_each: usize) {
+        std::fs::create_dir_all(dir).unwrap();
+        for i in 0..count {
+            let path = dir.join(format!("f{i:04}.arw"));
+            std::fs::write(&path, vec![0xABu8; bytes_each.max(1)]).unwrap();
+        }
+    }
+
+    /// Drains snapshots until a terminal state arrives. A generous timeout
+    /// turns a regression that leaves the session stuck (the exact failure
+    /// mode this patch fixes) into a clear test failure instead of a hang.
+    fn collect_until_terminal(rx: &mpsc::Receiver<SessionSnapshot>) -> Vec<SessionSnapshot> {
+        let mut snapshots = Vec::new();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(10)) {
+                Ok(snap) => {
+                    let terminal = snap.state.is_terminal();
+                    snapshots.push(snap);
+                    if terminal {
+                        return snapshots;
+                    }
+                }
+                Err(_) => panic!(
+                    "session did not reach a terminal state within 10s; last snapshots: {snapshots:?}"
+                ),
+            }
+        }
+    }
+
+    /// The core regression test for the "100 % but not done" bug: once every
+    /// file has been transferred, the session must pass through an explicit
+    /// `Finalizing` state - already carrying full progress - strictly before
+    /// `Completed`, not sit in `Importing` until history/journal writes
+    /// finish. Covers "viele kleine Dateien".
+    #[test]
+    fn many_small_files_pass_through_finalizing_with_full_progress_before_completed() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let destination = temp.path().join("destination");
+        write_files(&source, 30, 16);
+
+        let session = new_test_session(temp.path());
+        session
+            .scan(&source, &destination, Settings::default())
+            .unwrap();
+
+        let (tx, rx) = mpsc::channel::<SessionSnapshot>();
+        session
+            .start_import(move |snap| {
+                let _ = tx.send(snap);
+            })
+            .unwrap();
+        let snapshots = collect_until_terminal(&rx);
+
+        assert_eq!(snapshots.last().unwrap().state, ImportState::Completed);
+        let finalizing_index = snapshots
+            .iter()
+            .position(|s| s.state == ImportState::Finalizing)
+            .expect("Finalizing must be observed before Completed");
+        assert!(finalizing_index < snapshots.len() - 1);
+
+        let progress = snapshots[finalizing_index].progress.as_ref().unwrap();
+        assert_eq!(progress.files_done, 30);
+        assert_eq!(progress.bytes_done, progress.bytes_total);
+
+        let result = snapshots.last().unwrap().result.as_ref().unwrap();
+        assert_eq!(result.progress.imported, 30);
+        assert!(result.failures.is_empty());
+        assert!(result.history_error.is_none());
+    }
+
+    /// Covers "große Dateien": byte progress must reach 100 % (in more than
+    /// one step, since the file is bigger than the copy buffer) before
+    /// `Finalizing`/`Completed`, proving the two are decoupled instead of
+    /// the UI relying on history persistence to know transfer is done.
+    #[test]
+    fn large_file_reaches_full_byte_progress_before_finalizing_and_completed() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let destination = temp.path().join("destination");
+        write_files(&source, 1, 3 * crate::copier::DEFAULT_BUFFER);
+
+        let session = new_test_session(temp.path());
+        session
+            .scan(&source, &destination, Settings::default())
+            .unwrap();
+
+        let (tx, rx) = mpsc::channel::<SessionSnapshot>();
+        session
+            .start_import(move |snap| {
+                let _ = tx.send(snap);
+            })
+            .unwrap();
+        let snapshots = collect_until_terminal(&rx);
+
+        assert_eq!(snapshots.last().unwrap().state, ImportState::Completed);
+        let full_progress_index = snapshots
+            .iter()
+            .position(|s| {
+                s.progress
+                    .as_ref()
+                    .is_some_and(|p| p.bytes_total > 0 && p.bytes_done == p.bytes_total)
+            })
+            .expect("byte progress must reach 100% at some point");
+        let completed_index = snapshots.len() - 1;
+        assert!(
+            full_progress_index < completed_index,
+            "100% byte progress must be observed strictly before Completed"
+        );
+        // The snapshot that first reaches 100% bytes must not itself already
+        // be Completed (there must be a finalizing step in between, not an
+        // instant jump from full progress straight to done).
+        assert_ne!(snapshots[full_progress_index].state, ImportState::Completed);
+    }
+
+    /// Covers "parallele Verarbeitung": every file must still be imported
+    /// exactly once and the session must still reach `Completed` when
+    /// multiple workers copy concurrently.
+    #[test]
+    fn parallel_import_completes_with_every_file_copied() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let destination = temp.path().join("destination");
+        write_files(&source, 24, 32);
+
+        let session = new_test_session(temp.path());
+        let settings = Settings {
+            parallelism: Parallelism::Manual(4),
+            ..Settings::default()
+        };
+        session.scan(&source, &destination, settings).unwrap();
+
+        let (tx, rx) = mpsc::channel::<SessionSnapshot>();
+        session
+            .start_import(move |snap| {
+                let _ = tx.send(snap);
+            })
+            .unwrap();
+        let snapshots = collect_until_terminal(&rx);
+
+        assert_eq!(snapshots.last().unwrap().state, ImportState::Completed);
+        let result = snapshots.last().unwrap().result.as_ref().unwrap();
+        assert_eq!(result.progress.imported, 24);
+        assert_eq!(std::fs::read_dir(&destination).unwrap().count(), 1); // one dated subfolder
+    }
+
+    /// Covers "Abbruch": cancelling must still finalize (persist whatever
+    /// was done) and end in `Cancelled`, never `Completed` and never stuck.
+    #[test]
+    fn cancelling_still_finalizes_and_ends_cancelled_not_completed() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let destination = temp.path().join("destination");
+        write_files(&source, 10, 4096);
+
+        let session = new_test_session(temp.path());
+        session
+            .scan(&source, &destination, Settings::default())
+            .unwrap();
+
+        let cancel_session = session.clone();
+        let cancelled_once = AtomicBool::new(false);
+        let (tx, rx) = mpsc::channel::<SessionSnapshot>();
+        session
+            .start_import(move |snap| {
+                if snap.state == ImportState::Importing
+                    && !cancelled_once.swap(true, Ordering::SeqCst)
+                {
+                    // Deterministic, no sleeps: cancels as soon as the
+                    // importing phase is observed, instead of racing a timer
+                    // against the copy loop.
+                    let _ = cancel_session.cancel();
+                }
+                let _ = tx.send(snap);
+            })
+            .unwrap();
+        let snapshots = collect_until_terminal(&rx);
+
+        assert_eq!(snapshots.last().unwrap().state, ImportState::Cancelled);
+        assert!(
+            snapshots.iter().any(|s| s.state == ImportState::Finalizing),
+            "a cancelled run must still pass through Finalizing to persist partial results"
+        );
+    }
+
+    /// Covers "History-Fehler": a failed history write must never be
+    /// reported as a plain `Completed`.
+    #[test]
+    fn history_write_failure_never_reports_plain_completed() {
+        assert_eq!(
+            finish_command(RunEnd::Completed, true),
+            Command::Finish { with_errors: true }
+        );
+        assert_eq!(
+            finish_command(RunEnd::Completed, false),
+            Command::Finish { with_errors: false }
+        );
+        assert_eq!(
+            finish_command(RunEnd::CompletedWithErrors, true),
+            Command::Finish { with_errors: true }
+        );
+        // A history write failure must not retroactively turn a cancelled
+        // run into anything other than `Cancelled`.
+        assert_eq!(
+            finish_command(RunEnd::Cancelled, true),
+            Command::CancelReached
+        );
+    }
+
+    /// Covers "Journal-Fehler": if the recovery journal cannot even be
+    /// opened, the session must fail cleanly before touching any file,
+    /// instead of panicking or silently importing without a recovery trail.
+    /// (A write failure *after* the journal is open is deliberately
+    /// non-fatal by design - see the `tracing::error!` + continue in `run`
+    /// - and is not independently forced here; see PATCH_REPORT.md.)
+    #[cfg(unix)]
+    #[test]
+    fn unusable_journal_path_fails_the_session_before_touching_files() {
+        let temp = tempdir().unwrap();
+        let source = temp.path().join("source");
+        let destination = temp.path().join("destination");
+        write_files(&source, 3, 16);
+        // A directory in place of the journal file: `Journal::open`'s
+        // `OpenOptions::open` call fails on every platform.
+        let journal_dir = temp.path().join("journal.jsonl");
+        std::fs::create_dir_all(&journal_dir).unwrap();
+
+        let session = ImportSession::new(SessionPaths {
+            history_db: temp.path().join("history.sqlite"),
+            journal: journal_dir,
+        });
+        session
+            .scan(&source, &destination, Settings::default())
+            .unwrap();
+
+        let (tx, rx) = mpsc::channel::<SessionSnapshot>();
+        session
+            .start_import(move |snap| {
+                let _ = tx.send(snap);
+            })
+            .unwrap();
+        let snapshots = collect_until_terminal(&rx);
+
+        assert_eq!(snapshots.last().unwrap().state, ImportState::Failed);
+        assert!(snapshots.last().unwrap().error.is_some());
+        let copied = std::fs::read_dir(&destination)
+            .map(|rd| rd.count())
+            .unwrap_or(0);
+        assert_eq!(copied, 0);
+    }
 }

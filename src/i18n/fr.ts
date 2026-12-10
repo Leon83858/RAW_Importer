@@ -163,6 +163,7 @@ export const fr: Messages = {
     preview_ready: "Aperçu prêt",
     preparing_import: "Préparation de l’importation…",
     importing: "Importation en cours",
+    finalizing: "Finalisation en cours…",
     pausing: "Mise en pause…",
     paused: "En pause",
     cancelling: "Annulation…",

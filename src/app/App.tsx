@@ -21,7 +21,7 @@ import { ScanProgress } from "../features/import/ScanProgress";
 type Step = "setup" | "preview" | "import";
 type Folder = "source" | "destination";
 const STEP_IDS: Step[] = ["setup", "preview", "import"];
-const RUNNING = ["preparing_import", "importing", "pausing", "paused", "cancelling"];
+const RUNNING = ["preparing_import", "importing", "finalizing", "pausing", "paused", "cancelling"];
 const LANGUAGE_OPTIONS: Array<{ value: Language; label: string }> = [
   { value: "english", label: "English (UK)" },
   { value: "german", label: "Deutsch" },

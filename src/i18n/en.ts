@@ -160,6 +160,7 @@ export const en: Messages = {
     preview_ready: "Preview ready",
     preparing_import: "Preparing import…",
     importing: "Importing",
+    finalizing: "Finishing up…",
     pausing: "Pausing…",
     paused: "Paused",
     cancelling: "Cancelling…",

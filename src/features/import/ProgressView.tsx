@@ -10,7 +10,7 @@ type Props = {
   onDone: () => void;
 };
 
-const RUNNING = new Set(["preparing_import", "importing", "pausing", "paused", "cancelling"]);
+const RUNNING = new Set(["preparing_import", "importing", "finalizing", "pausing", "paused", "cancelling"]);
 
 export function ProgressView({ snapshot, onPause, onResume, onCancel, onDone }: Props) {
   const { t, locale } = useI18n();
@@ -90,7 +90,7 @@ export function ProgressView({ snapshot, onPause, onResume, onCancel, onDone }: 
         </p>
         {snapshot.state === "importing" && <button className="secondary-button" onClick={onPause}>{t.pause}</button>}
         {snapshot.state === "paused" && <button className="secondary-button" onClick={onResume}>{t.resume}</button>}
-        {running && snapshot.state !== "cancelling" && (
+        {running && snapshot.state !== "cancelling" && snapshot.state !== "finalizing" && (
           <button className="danger-button" onClick={onCancel}>{t.cancel}</button>
         )}
         {!running && <button className="primary-button" onClick={onDone}>{t.newImport}</button>}
