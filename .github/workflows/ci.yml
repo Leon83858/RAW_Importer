@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'feature/**']
+  workflow_dispatch:
+
+# Cancel superseded runs on the same ref (e.g. a new push to an open PR)
+# instead of letting redundant jobs keep running to completion.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # `crates/core` has no GUI/Tauri dependency (see Cargo.toml
+  # `default-members`) and contains the platform-sensitive code
+  # (crates/core/src/platform.rs, paths.rs, history.rs). It needs no system
+  # packages (rusqlite is vendored), so it is cheap to run on macOS and
+  # Windows as well as Ubuntu (where the full workspace is checked below).
+  # Formatting is platform-independent and runs once in the workspace job.
+  rust-core:
+    name: Rust core (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-core
+
+      - name: Clippy (raw-importer-core, all features)
+        run: cargo clippy -p raw-importer-core --all-targets --all-features -- -D warnings
+
+      - name: Test (raw-importer-core, all features)
+        run: cargo test -p raw-importer-core --all-features
+
+  # The Tauri shell (src-tauri) needs a WebView toolchain and is mostly
+  # glue code around the already cross-platform-tested core, so it is only
+  # exercised on one OS here (packaging workflows cover the other targets).
+  rust-tauri:
+    name: Rust workspace (Tauri shell, ubuntu)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-tauri
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes \
+            build-essential curl file libayatana-appindicator3-dev libgtk-3-dev \
+            libssl-dev libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev patchelf wget
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (workspace, all features)
+        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+      - name: Test (workspace, all features)
+        run: cargo test --workspace --all-features
+
+  frontend:
+    name: Frontend (lint, types, build)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # `npm run build` runs `types:generate`, which is `cargo test -p
+      # raw-importer-core --features typescript` (ts-rs emits the bound
+      # .ts files as a side effect of running its export tests).
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-frontend-types
+
+      - name: Install frontend dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Lint
+        run: npm run lint
+
+      # Covers type generation, `tsc --noEmit` and the production Vite
+      # build in one step; running `check:types` separately would just
+      # repeat the `tsc --noEmit` that `build` already performs.
+      - name: Build (types + typecheck + bundle)
+        run: npm run build
