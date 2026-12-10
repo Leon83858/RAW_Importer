@@ -31,6 +31,7 @@ export const fr: Messages = {
   settingsLanguageLabel: "Langue de l’interface",
   settingsAppearance: "Apparence",
   settingsAppearanceLabel: "Thème",
+  settingsReduceMotion: "Réduire les animations",
   themeSystem: "Système",
   themeLight: "Clair",
   themeDark: "Sombre",

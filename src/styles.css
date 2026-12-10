@@ -362,3 +362,21 @@ code { font-family: "SF Mono", ui-monospace, monospace; font-size: 12px; }
   .advanced .form-group { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .toggle input, .toggle input::after { transition: none; } }
+
+:root[data-motion="reduced"],
+:root[data-motion="reduced"] *,
+:root[data-motion="reduced"] *::before,
+:root[data-motion="reduced"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+:root[data-motion="reduced"] .progress-indeterminate { width: 100%; opacity: 0.45; }
+@media (prefers-reduced-motion: reduce) {
+  :root, *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  .progress-indeterminate { width: 100%; opacity: 0.45; }
+}

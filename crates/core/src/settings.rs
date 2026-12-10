@@ -94,6 +94,7 @@ pub struct SettingsPaths {
 pub struct UiSettings {
     pub language: Language,
     pub theme: ThemeMode,
+    pub reduce_motion: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,6 +133,7 @@ impl Default for UiSettings {
         Self {
             language: Language::English,
             theme: ThemeMode::System,
+            reduce_motion: false,
         }
     }
 }
@@ -631,6 +633,25 @@ mod tests {
     fn update_checks_default_to_opt_in_prompt_not_automatic() {
         assert!(!Settings::default().updates.check_on_start);
         assert_eq!(Settings::default().updates.prompted_for_version, None);
+    }
+
+    #[test]
+    fn reduced_motion_setting_defaults_and_round_trips() {
+        let mut settings = Settings::default();
+        assert!(!settings.ui.reduce_motion);
+
+        settings.ui.reduce_motion = true;
+        let value = serde_json::to_value(&settings).unwrap();
+        let restored: Settings = serde_json::from_value(value.clone()).unwrap();
+        assert!(restored.ui.reduce_motion);
+
+        let mut old_value = value;
+        old_value["ui"]
+            .as_object_mut()
+            .unwrap()
+            .remove("reduce_motion");
+        let restored: Settings = serde_json::from_value(old_value).unwrap();
+        assert!(!restored.ui.reduce_motion);
     }
 
     #[test]

@@ -28,6 +28,7 @@ export const en: Messages = {
   settingsLanguageLabel: "Interface language",
   settingsAppearance: "Appearance",
   settingsAppearanceLabel: "Theme",
+  settingsReduceMotion: "Reduce motion",
   themeSystem: "System",
   themeLight: "Light",
   themeDark: "Dark",

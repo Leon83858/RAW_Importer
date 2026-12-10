@@ -28,6 +28,7 @@ export const de: Messages = {
   settingsLanguageLabel: "Oberflächensprache",
   settingsAppearance: "Erscheinungsbild",
   settingsAppearanceLabel: "Design",
+  settingsReduceMotion: "Bewegung reduzieren",
   themeSystem: "System",
   themeLight: "Hell",
   themeDark: "Dunkel",

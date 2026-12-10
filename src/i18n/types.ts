@@ -40,6 +40,7 @@ export interface Messages {
   settingsLanguageLabel: string;
   settingsAppearance: string;
   settingsAppearanceLabel: string;
+  settingsReduceMotion: string;
   themeSystem: string;
   themeLight: string;
   themeDark: string;

@@ -42,6 +42,10 @@ function applyTheme(theme: ThemeMode) {
   document.documentElement.dataset.theme = theme;
 }
 
+function applyMotionPreference(reduceMotion: boolean) {
+  document.documentElement.dataset.motion = reduceMotion ? "reduced" : "full";
+}
+
 function useDialogFocus(open: boolean, onEscape: () => void) {
   const dialogRef = useRef<HTMLElement | null>(null);
   const onEscapeRef = useRef(onEscape);
@@ -131,7 +135,7 @@ function App() {
     setSnapshot(snap);
   }, []);
 
-  /** Persist language/theme changes and re-label the native Settings menu item. */
+  /** Persist UI preferences and re-label the native Settings menu item. */
   const changeUi = useCallback(async (patch: Partial<Settings["ui"]>) => {
     const current = settingsRef.current;
     if (!current) return;
@@ -139,8 +143,13 @@ function App() {
     settingsRef.current = next;
     setSettings(next);
     applyTheme(next.ui.theme);
-    await ipc.saveSettings(next);
-    await ipc.applyUi(next.ui.language, next.ui.theme);
+    applyMotionPreference(next.ui.reduce_motion);
+    try {
+      await ipc.saveSettings(next);
+      await ipc.applyUi(next.ui.language, next.ui.theme);
+    } catch (error) {
+      setProblem(describe(error, catalogues[next.ui.language]));
+    }
   }, []);
 
   const checkForUpdates = useCallback(async () => {
@@ -213,6 +222,7 @@ function App() {
         setSettings(loaded.settings);
         setAppVersion(loaded.app_version);
         applyTheme(loaded.settings.ui.theme);
+        applyMotionPreference(loaded.settings.ui.reduce_motion);
         await ipc.applyUi(loaded.settings.ui.language, loaded.settings.ui.theme);
         setFolders({
           source: loaded.settings.paths.source ?? "",
@@ -520,6 +530,14 @@ function App() {
                     <option value="light">{t.themeLight}</option>
                     <option value="dark">{t.themeDark}</option>
                   </select>
+                </label>
+                <label className="settings-row settings-toggle-row">
+                  <span>{t.settingsReduceMotion}</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.ui.reduce_motion}
+                    onChange={(event) => void changeUi({ reduce_motion: event.target.checked })}
+                  />
                 </label>
               </section>
 

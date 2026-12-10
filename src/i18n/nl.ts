@@ -28,6 +28,7 @@ export const nl: Messages = {
   settingsLanguageLabel: "Taal van de interface",
   settingsAppearance: "Weergave",
   settingsAppearanceLabel: "Thema",
+  settingsReduceMotion: "Beweging verminderen",
   themeSystem: "Systeem",
   themeLight: "Licht",
   themeDark: "Donker",
