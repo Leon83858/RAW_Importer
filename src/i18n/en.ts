@@ -127,6 +127,7 @@ export const en: Messages = {
   resultFailed: (n) => `${n} file(s) could not be imported`,
   resultDone: "All files have been processed.",
   historyError: (m) => `The import history could not be saved: ${m}`,
+  journalError: (m) => `The recovery journal could not be saved: ${m}`,
 
   errors: {
     source_missing: "The source folder does not exist.",

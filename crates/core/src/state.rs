@@ -300,8 +300,8 @@ mod tests {
                 }
             }
         }
-        // Guard against accidentally widening the table. All 38 transitions
-        // were reviewed on 2026-11-08 (see IMPLEMENTATION_PLAN.md AC-10).
+        // Guard against accidentally widening the table. The original 38
+        // transitions were reviewed on 2026-11-08 (see IMPLEMENTATION_PLAN.md AC-10).
         // On 2026-12-10 the direct `Importing|Pausing -> Completed` and
         // `Importing|Pausing -> CompletedWithErrors` transitions (4) were
         // replaced by `Importing|Pausing|Cancelling -> Finalizing` (3) plus

@@ -130,6 +130,7 @@ export const fr: Messages = {
   resultFailed: (n) => `${n} fichier(s) n’ont pas pu être importés`,
   resultDone: "Tous les fichiers ont été traités.",
   historyError: (m) => `L’historique d’importation n’a pas pu être enregistré${q}: ${m}`,
+  journalError: (m) => `Le journal de récupération n’a pas pu être enregistré${q}: ${m}`,
 
   errors: {
     source_missing: "Le dossier source n’existe pas.",

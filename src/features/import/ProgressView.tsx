@@ -17,7 +17,9 @@ export function ProgressView({ snapshot, onPause, onResume, onCancel, onDone }: 
   const bytes = (n: number) => formatBytes(n, locale);
   const p = snapshot.result?.progress ?? snapshot.progress;
   const running = RUNNING.has(snapshot.state);
-  const percent = p && p.bytes_total > 0 ? Math.min(100, (p.bytes_done / p.bytes_total) * 100) : 0;
+  const transferPercent = p && p.bytes_total > 0 ? Math.min(100, (p.bytes_done / p.bytes_total) * 100) : 0;
+  const percent =
+    running && snapshot.state !== "finalizing" ? Math.min(99, transferPercent) : transferPercent;
 
   return (
     <div className="progress-view">
@@ -60,16 +62,19 @@ export function ProgressView({ snapshot, onPause, onResume, onCancel, onDone }: 
       )}
 
       {snapshot.result && (
-        <div className={`result ${snapshot.result.failures.length || snapshot.result.history_error ? "result-error" : "result-success"}`} role="status">
+        <div className={`result ${snapshot.result.failures.length || snapshot.result.history_error || snapshot.result.journal_error ? "result-error" : "result-success"}`} role="status">
           <div>
             <strong>
               {snapshot.result.end === "cancelled"
                 ? t.resultCancelled
                 : snapshot.result.failures.length
                   ? t.resultFailed(snapshot.result.failures.length)
+                  : snapshot.result.end === "completed_with_errors"
+                    ? t.states.completed_with_errors
                   : t.resultDone}
             </strong>
             {snapshot.result.history_error && <p>{t.historyError(snapshot.result.history_error)}</p>}
+            {snapshot.result.journal_error && <p>{t.journalError(snapshot.result.journal_error)}</p>}
             {snapshot.result.failures.length > 0 && (
               <ul className="failure-list">
                 {snapshot.result.failures.slice(0, 50).map((f) => (

@@ -127,6 +127,7 @@ export const nl: Messages = {
   resultFailed: (n) => `${n} bestand(en) konden niet worden geïmporteerd`,
   resultDone: "Alle bestanden zijn verwerkt.",
   historyError: (m) => `De importgeschiedenis kon niet worden opgeslagen: ${m}`,
+  journalError: (m) => `Het hersteljournaal kon niet worden opgeslagen: ${m}`,
 
   errors: {
     source_missing: "De bronmap bestaat niet.",

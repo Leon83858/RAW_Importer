@@ -70,19 +70,17 @@ pub fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 fn is_unsupported(e: &io::Error) -> bool {
-    if e.kind() == io::ErrorKind::Unsupported {
-        return true;
-    }
     #[cfg(unix)]
     {
-        matches!(
-            e.raw_os_error(),
-            Some(libc::ENOSYS) | Some(libc::EINVAL) | Some(libc::ENOTSUP) | Some(libc::EPERM)
-        )
+        e.kind() == io::ErrorKind::Unsupported
+            || matches!(
+                e.raw_os_error(),
+                Some(libc::ENOSYS) | Some(libc::EINVAL) | Some(libc::ENOTSUP) | Some(libc::EPERM)
+            )
     }
     #[cfg(not(unix))]
     {
-        false
+        e.kind() == io::ErrorKind::Unsupported
     }
 }
 

@@ -167,6 +167,8 @@ pub struct ImportResult {
     pub failures: Vec<FailedFile>,
     /// Set if the import ran but its history record could not be written.
     pub history_error: Option<String>,
+    /// Set if any recovery-journal event could not be persisted.
+    pub journal_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -581,13 +583,16 @@ impl ImportSession {
             if inner.state == ImportState::Cancelling {
                 // Cancelled while preparing: nothing was copied.
                 let _ = Self::step(&mut inner, Command::CancelReached);
+                if let Err(e) = Self::finish_journal(&journal, &session_id, "cancelled") {
+                    tracing::error!(error = %e, "journal write failed");
+                    inner.error = Some(SessionError::new(
+                        ErrorCode::Io,
+                        format!("recovery journal could not be saved: {e}"),
+                    ));
+                }
+                let snap = snapshot_of(&self.shared, &inner);
                 drop(inner);
-                let _ = journal.append(&JournalEvent::SessionFinished {
-                    session_id: session_id.clone(),
-                    status: "cancelled".into(),
-                    ended_at: chrono::Utc::now().to_rfc3339(),
-                });
-                notify(self.snapshot());
+                notify(snap);
                 return;
             }
             let _ = Self::step(&mut inner, Command::ImportPrepared);
@@ -615,7 +620,9 @@ impl ImportSession {
 
         let journal_ref = &journal;
         let sid = session_id.clone();
+        let journal_errors = Mutex::new(Vec::new());
         let observer = |event: EngineEvent| {
+            let mut append_error = None;
             match &event {
                 EngineEvent::CopyStarted {
                     source,
@@ -628,6 +635,7 @@ impl ImportSession {
                         destination_path: destination.clone(),
                     }) {
                         tracing::error!(error = %e, "journal write failed");
+                        append_error = Some(format!("file start: {e}"));
                     }
                 }
                 EngineEvent::FileFinished { result, .. } => {
@@ -636,9 +644,16 @@ impl ImportSession {
                         source_path: result.source.clone(),
                     }) {
                         tracing::error!(error = %e, "journal write failed");
+                        append_error = Some(format!("file finish: {e}"));
                     }
                 }
                 _ => {}
+            }
+            if let Some(error) = append_error {
+                journal_errors
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .push(error);
             }
             if let Some(snap) = self.apply_event(&event) {
                 notify(snap);
@@ -657,13 +672,13 @@ impl ImportSession {
                 let snap = {
                     let mut inner = self.lock();
                     let _ = Self::step(&mut inner, Command::Fail);
-                    inner.error = Some(SessionError::new(ErrorCode::Io, other.to_string()));
-                    let snap = snapshot_of(&self.shared, &inner);
-                    // Written while still holding the lock, so no concurrent
-                    // `snapshot()`/`session_state` caller can observe the
-                    // terminal state before the recovery journal reflects it.
-                    Self::finish_journal(&journal, &session_id, &snap);
-                    snap
+                    let mut message = other.to_string();
+                    if let Err(e) = Self::finish_journal(&journal, &session_id, "failed") {
+                        tracing::error!(error = %e, "journal write failed");
+                        message.push_str(&format!("; recovery journal could not be saved: {e}"));
+                    }
+                    inner.error = Some(SessionError::new(ErrorCode::Io, message));
+                    snapshot_of(&self.shared, &inner)
                 };
                 notify(snap);
                 return;
@@ -694,49 +709,83 @@ impl ImportSession {
         }
         notify(self.snapshot());
 
-        let history_error = record_import_history(&mut history, &job, &context, &summary)
-            .err()
-            .map(|source| format!("history could not be saved: {source}"));
+        let mut journal_error = {
+            let errors = journal_errors.lock().unwrap_or_else(|e| e.into_inner());
+            (!errors.is_empty()).then(|| errors.join("; "))
+        };
+        let mut history_summary = summary.clone();
+        if journal_error.is_some() && history_summary.end == RunEnd::Completed {
+            history_summary.end = RunEnd::CompletedWithErrors;
+        }
+        let mut history_error =
+            record_import_history(&mut history, &job, &context, &history_summary)
+                .err()
+                .map(|source| format!("history could not be saved: {source}"));
 
         let snap = {
             let mut inner = self.lock();
             let progress = finish_progress(inner.tracker.as_mut(), &summary);
-            let cmd = finish_command(summary.end, history_error.is_some());
+            let mut cmd = finish_command(
+                summary.end,
+                history_error.is_some() || journal_error.is_some(),
+            );
+            let status = match cmd {
+                Command::CancelReached => "cancelled",
+                Command::Finish { with_errors: false } => "completed",
+                Command::Finish { with_errors: true } => "completed_with_errors",
+                _ => "failed",
+            };
+            if let Err(e) = Self::finish_journal(&journal, &session_id, status) {
+                tracing::error!(error = %e, "journal write failed");
+                let message = format!("recovery journal could not be saved: {e}");
+                journal_error = Some(match journal_error {
+                    Some(previous) => format!("{previous}; {message}"),
+                    None => message,
+                });
+                if history_error.is_none() && summary.end == RunEnd::Completed {
+                    if let Err(e) =
+                        history.update_session_status(&session_id, "completed_with_errors")
+                    {
+                        tracing::error!(error = %e, "history status update failed");
+                        history_error = Some(format!(
+                            "history status could not be updated after journal failure: {e}"
+                        ));
+                    }
+                }
+                cmd = finish_command(summary.end, true);
+            }
             if let Err(e) = Self::step(&mut inner, cmd) {
                 tracing::error!(error = %e, "unexpected end transition");
                 let _ = Self::step(&mut inner, Command::Fail);
             }
+            let end = match inner.state {
+                ImportState::CompletedWithErrors => RunEnd::CompletedWithErrors,
+                ImportState::Cancelled => RunEnd::Cancelled,
+                _ => summary.end,
+            };
             inner.result = Some(ImportResult {
                 session_id: session_id.clone(),
-                end: summary.end,
+                end,
                 progress,
                 failures: failures_of(&summary),
                 history_error: history_error.clone(),
+                journal_error: journal_error.clone(),
             });
-            let snap = snapshot_of(&self.shared, &inner);
-            // Same ordering as above: the journal is written while the
-            // terminal state is still only visible to this call, not to any
-            // other reader of `inner`.
-            Self::finish_journal(&journal, &session_id, &snap);
-            snap
+            snapshot_of(&self.shared, &inner)
         };
         notify(snap);
     }
 
-    fn finish_journal(journal: &Journal, session_id: &str, snap: &SessionSnapshot) {
-        let status = match snap.state {
-            ImportState::Completed => "completed",
-            ImportState::CompletedWithErrors => "completed_with_errors",
-            ImportState::Cancelled => "cancelled",
-            _ => "failed",
-        };
-        if let Err(e) = journal.append(&JournalEvent::SessionFinished {
+    fn finish_journal(
+        journal: &Journal,
+        session_id: &str,
+        status: &str,
+    ) -> Result<(), crate::journal::JournalError> {
+        journal.append(&JournalEvent::SessionFinished {
             session_id: session_id.to_string(),
-            status: status.into(),
+            status: status.to_string(),
             ended_at: chrono::Utc::now().to_rfc3339(),
-        }) {
-            tracing::error!(error = %e, "journal write failed");
-        }
+        })
     }
 
     /// Updates progress; returns a snapshot if the GUI should be notified now.
@@ -865,17 +914,14 @@ fn snapshot_of(shared: &Shared, inner: &Inner) -> SessionSnapshot {
     }
 }
 
-/// Decides the `Finish` command once the finalizing phase (history write)
-/// has been attempted. `Completed` (without errors) is chosen exclusively
-/// when the run ended without errors *and* its results were actually,
-/// successfully persisted — a history write failure always downgrades a
-/// clean run to `CompletedWithErrors` instead of silently reporting
-/// `Completed`.
-fn finish_command(end: RunEnd, history_write_failed: bool) -> Command {
+/// Decides the terminal command once history and journal persistence have
+/// been attempted. A persistence failure always downgrades a clean run to
+/// `CompletedWithErrors` instead of silently reporting `Completed`.
+fn finish_command(end: RunEnd, persistence_failed: bool) -> Command {
     match end {
         RunEnd::Cancelled => Command::CancelReached,
         RunEnd::CompletedWithErrors => Command::Finish { with_errors: true },
-        RunEnd::Completed if history_write_failed => Command::Finish { with_errors: true },
+        RunEnd::Completed if persistence_failed => Command::Finish { with_errors: true },
         RunEnd::Completed => Command::Finish { with_errors: false },
     }
 }
@@ -1130,7 +1176,7 @@ mod tests {
     /// Covers "History-Fehler": a failed history write must never be
     /// reported as a plain `Completed`.
     #[test]
-    fn history_write_failure_never_reports_plain_completed() {
+    fn persistence_failure_never_reports_plain_completed() {
         assert_eq!(
             finish_command(RunEnd::Completed, true),
             Command::Finish { with_errors: true }
@@ -1151,12 +1197,28 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn final_journal_write_failure_prevents_clean_completion() {
+        // /dev/full rejects every append, including SessionStarted, so
+        // exercise the terminal append directly rather than pretending this
+        // is an end-to-end session failure injection.
+        let journal = Journal::open(Path::new("/dev/full")).unwrap();
+        let error = ImportSession::finish_journal(&journal, "test-session", "completed")
+            .expect_err("writes to /dev/full must fail rather than report success");
+        assert!(error.to_string().contains("journal I/O error"));
+        assert_eq!(
+            finish_command(RunEnd::Completed, true),
+            Command::Finish { with_errors: true }
+        );
+    }
+
     /// Covers "Journal-Fehler": if the recovery journal cannot even be
     /// opened, the session must fail cleanly before touching any file,
     /// instead of panicking or silently importing without a recovery trail.
-    /// (A write failure *after* the journal is open is deliberately
-    /// non-fatal by design - see the `tracing::error!` + continue in `run`
-    /// - and is not independently forced here; see PATCH_REPORT.md.)
+    /// A write failure after the journal is open is reported in the session
+    /// result and prevents a clean Completed state. The Linux terminal-write
+    /// test exercises the append itself because /dev/full also fails startup.
     #[cfg(unix)]
     #[test]
     fn unusable_journal_path_fails_the_session_before_touching_files() {

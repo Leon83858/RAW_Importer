@@ -137,6 +137,7 @@ export interface Messages {
   resultFailed: (n: number) => string;
   resultDone: string;
   historyError: (message: string) => string;
+  journalError: (message: string) => string;
 
   errors: Record<ErrorCode, string>;
   states: Record<ImportState, string>;

@@ -92,6 +92,8 @@ pub enum HistoryError {
     CounterOverflow,
     #[error("could not serialize import settings for history: {0}")]
     Serialization(#[from] serde_json::Error),
+    #[error("import history session does not exist: {0}")]
+    SessionNotFound(String),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -265,6 +267,24 @@ impl HistoryStore {
             )?;
         }
         transaction.commit()?;
+        Ok(())
+    }
+
+    /// Updates the final status after a later finalization step (for example
+    /// the recovery-journal close record) fails after the session and its
+    /// files have already been committed to history.
+    pub fn update_session_status(
+        &mut self,
+        session_id: &str,
+        status: &str,
+    ) -> Result<(), HistoryError> {
+        let updated = self.connection.execute(
+            "UPDATE import_sessions SET status = ?1 WHERE session_id = ?2",
+            params![status, session_id],
+        )?;
+        if updated == 0 {
+            return Err(HistoryError::SessionNotFound(session_id.to_string()));
+        }
         Ok(())
     }
 
@@ -731,6 +751,28 @@ mod tests {
             vec![PathBuf::from("/photos/out/a.arw")]
         );
         assert_eq!(store.list_sessions(0).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn finalization_failure_can_update_persisted_session_status() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut store = HistoryStore::open(&temp.path().join("history.sqlite")).unwrap();
+        let mut record = session("finalize");
+        record.status = "completed".into();
+        store.record_session(&record, &[]).unwrap();
+
+        store
+            .update_session_status("finalize", "completed_with_errors")
+            .unwrap();
+
+        assert_eq!(
+            store.get_session("finalize").unwrap().unwrap().status,
+            "completed_with_errors"
+        );
+        assert!(matches!(
+            store.update_session_status("missing", "completed_with_errors"),
+            Err(HistoryError::SessionNotFound(id)) if id == "missing"
+        ));
     }
 
     #[test]

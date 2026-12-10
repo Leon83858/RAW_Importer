@@ -315,3 +315,122 @@ wurden nicht verändert.
   erstellen, damit beide Zyklen regulär nach `main` gemerged und die
   GitDiagram-Prüfung dann sinnvoll nachgeholt werden kann.
 
+## Zyklus 3
+
+### Zusammenfassung
+CI wurde auf `feature/quality-improvements` eingerichtet. Der Workflow ist
+auf dem Remote vorhanden; sein erster Lauf hat einen plattformspezifischen
+Windows-Clippy-Befund aufgedeckt. Der Fehler wurde zusammen mit den bei der
+erneuten Qualitätsprüfung gefundenen Finalisierungsproblemen behoben. Die
+externen Architektur-, Test-, Feature-Paritäts- und Changelog-Dokumente
+wurden auf einem separaten lokalen Dokumentations-Branch abgeglichen. Der
+Dokumentations-Repository hat kein Remote, daher ist dessen Push nicht
+möglich; diese Einschränkung wird nicht als erfolgreiche Remote-Prüfung
+ausgegeben.
+
+`main` wurde nicht verändert; es wurde kein Release erstellt.
+
+### CI-Patch
+- `.github/workflows/ci.yml` wurde in `fb24f78fe78beb9e60b8236cb21bbd3683b19cbc`
+  committed und auf den Feature-Branch gepusht.
+- Läuft für Pull Requests nach `main`, Pushes auf `main` und `feature/**`
+  sowie manuell. Der Workflow deckt Rust fmt, Workspace-Clippy und
+  Workspace-Tests auf Ubuntu, Core-Clippy/-Tests auf macOS und Windows
+  sowie Frontend-Lint und Build ab. Rust-/npm-Abhängigkeiten werden
+  gecacht; redundante Frontend-Typchecks und vollständige
+  Tauri-Workspace-Builds auf mehreren Plattformen werden vermieden.
+- Remote-Lauf `48504771452` (Commit `fb24f78`): Ubuntu-Workspace,
+  macOS-Core und Frontend bestanden; Windows-Core-Clippy scheiterte an
+  `needless_bool` in `platform.rs`. Der Ausdruck wurde vereinfacht.
+  **Der nachfolgende CI-Lauf für den Fix wird nach dem Code-Push hier
+  ergänzt; bis dahin gilt der Windows-Remote-Check als nicht bestanden.**
+
+### Erneute Qualitätsprüfung und Änderungen
+- `crates/core/src/platform.rs`: Windows-Clippy-Fund aus dem ersten
+  Workflow-Lauf behoben, ohne die Unix-Fehlercodes oder den Fallback zu
+  ändern.
+- `crates/core/src/session.rs`: Fehler von Worker-Journal-Events werden
+  im `ImportResult` sichtbar und werten einen ansonsten sauberen Lauf zu
+  `CompletedWithErrors` ab. `SessionFinished` wird vor dem
+  Terminal-Snapshot angehängt. Scheitert dieser finale Append nach
+  erfolgreicher History-Persistierung, wird auch der History-Status auf
+  `completed_with_errors` korrigiert; Fehler bei dieser Korrektur werden
+  explizit als History-Fehler zurückgegeben.
+- `crates/core/src/history.rs`: `update_session_status` ergänzt,
+  einschließlich eines expliziten Fehlers für unbekannte Session-IDs.
+- `src/features/import/ProgressView.tsx`: laufender Transfer bleibt bei
+  höchstens 99 %, damit auch `aria-valuenow` nicht vorzeitig auf 100
+  rundet; Finalizing kann 100 % zeigen. Journal-Fehler werden angezeigt
+  und `completed_with_errors` wird in der Ergebnisüberschrift dargestellt.
+- `src/i18n/{types,de,en,fr,nl}.ts`: lokalisierte Journal-Fehlermeldung
+  in allen gepflegten Katalogen.
+- `crates/core/src/state.rs`: veralteter Kommentar korrigiert; die
+  Zustandsmaschine hat 41 gültige Übergänge.
+
+### Code Review
+Ein unabhängiger Code-Review-Agent fand zunächst, dass der Linux-Test mit
+`/dev/full` bereits beim ersten `SessionStarted`-Append fehlschlagen
+würde und deshalb keinen Finalisierungsfehler simulierte. Der Test wurde
+daraufhin präzisiert: Er prüft direkt den finalen Journal-Append und
+dessen Abwertung der `Completed`-Entscheidung. Der separate
+History-Test prüft die Statuskorrektur sowie den Fehler für eine
+unbekannte Session-ID. Der `/dev/full`-Test ist kein behaupteter
+End-to-End-Test; die integrierte Orchestrierung wurde zusätzlich anhand
+des vollständigen Session-Ablaufs im Code reviewed.
+
+### Dokumentation und Architekturabgleich
+- Überprüfte Dokumente: `dokumente & Assets/docs/ARCHITECTURE.md`,
+  `dokumente & Assets/docs/TESTING.md`,
+  `dokumente & Assets/docs/FEATURE_PARITY.md` und `CHANGELOG.md`.
+- Aktualisiert wurden der `Finalizing`-Ablauf, die 41 Übergänge,
+  `scan-progress`/`ScanProgress.tsx`, die getrennte Transfer- und
+  History-Persistierung, der CI-Umfang sowie die noch ausstehenden
+  UI-/Recovery-Funktionen. `CHANGELOG.md` erhielt ausschließlich einen
+  klar als **Unreleased** gekennzeichneten Eintrag; veröffentlichte
+  Releases wurden nicht verändert.
+- Diese Dokumente liegen absichtlich außerhalb des GitHub-Quellcode-Repo
+  (siehe `DOKUMENTATIONS_AENDERUNGEN.txt`). Der übergeordnete lokale
+  Repository-Branch `docs/quality-cycle-3` wurde von `main` angelegt;
+  dessen Repository hat kein Git-Remote. Daher ist der externe
+  Dokumentations-Push nicht möglich. Die Änderungen bleiben lokal auf
+  diesem Nicht-`main`-Branch und werden nicht in das Quellcode-Repo
+  kopiert.
+- GitDiagram live abgerufen am 2026-12-10:
+  <https://gitdiagram.com/Leon83858/RAW_Importer>. Das aktuelle
+  Default-Branch-Diagramm enthält den zuvor fehlenden `ScanProgress.tsx`-
+  Knoten und die Kante von `App.tsx` zur Scan-Fortschrittsansicht. Der
+  Abgleich mit `App.tsx`, `ipc.ts` und dem Tauri-`scan-progress`-Event
+  bestätigt diese Verknüpfung. GitDiagram zeigt `main`, nicht den
+  ungemergten Feature-Branch; es bestätigt daher nicht die dortige
+  `Finalizing`-Änderung. Die Änderungen dieses Zyklus ergänzen keine
+  Moduldateien oder neuen Modulgrenzen; der Feature-Branch wurde nicht
+  als vollständig diagramm-verifiziert ausgegeben.
+
+### Lokale Prüfungen
+Nach den Code-Änderungen wurden die folgenden Prüfungen erfolgreich
+ausgeführt:
+
+| Prüfung | Befehl | Ergebnis |
+|---|---|---|
+| Format | `cargo fmt --all -- --check` | ✅ |
+| Rust-Lint | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | ✅ |
+| Rust-Tests | `cargo test --workspace --all-features` | ✅ 132 bestanden, 0 fehlgeschlagen |
+| Frontend Build und Typen | `npm run build` | ✅ ts-rs, TypeScript und Vite |
+| Frontend Lint | `npm run lint` | ✅ |
+| Whitespace | `git diff --check` | ✅ |
+
+Der Linux-only `/dev/full`-Test kann auf der lokalen macOS-Umgebung nicht
+ausgeführt werden; sein Ergebnis wird erst nach dem neuen GitHub-CI-Lauf
+ergänzt. `src-tauri/gen/` wurde durch die Tauri-Buildskripte erzeugt und
+ist nicht Teil des Patches.
+
+### Git und Remote
+- CI-Workflow-Commit `fb24f78` ist auf dem Feature-Branch remote
+  verifiziert (GitHub-Run `48504771452` dokumentiert den oben genannten
+  Windows-Clippy-Fehler).
+- Der Code-Fix und der neue Cycle-3-Bericht sind noch nicht committed
+  oder gepusht. Remote-SHA, geänderte Datei-Blobs und Ergebnis des neuen
+  CI-Laufs werden nach dem Push ergänzt.
+- Der externe Dokumentations-Branch hat keinen Remote; es gibt dafür
+  keinen Push- oder Remote-Verifikationsstatus.
+

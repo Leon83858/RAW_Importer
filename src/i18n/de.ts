@@ -127,6 +127,7 @@ export const de: Messages = {
   resultFailed: (n) => `${n} Datei(en) konnten nicht importiert werden`,
   resultDone: "Alle Dateien wurden verarbeitet.",
   historyError: (m) => `Die Importhistorie konnte nicht gespeichert werden: ${m}`,
+  journalError: (m) => `Das Wiederherstellungsjournal konnte nicht gespeichert werden: ${m}`,
 
   errors: {
     source_missing: "Der Quellordner existiert nicht.",
