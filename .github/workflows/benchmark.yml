@@ -1,0 +1,68 @@
+name: Benchmark
+
+# Synthetic import benchmarks on hosted runners. Hosted runners are shared,
+# virtualised machines: their numbers are comparable within one run of this
+# workflow, not with local hardware or with other runs.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['feature/**']
+    paths:
+      - crates/core/examples/performance.rs
+      - .github/workflows/benchmark.yml
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    name: Benchmark (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: rust-benchmark
+
+      - name: Build release harness
+        run: cargo build --release -p raw-importer-core --example performance
+
+      - name: Run workloads
+        run: |
+          mkdir -p benchmark-results
+          run() {
+            local name="$1"; shift
+            cargo run --release -q -p raw-importer-core --example performance -- "$@" \
+              | tee "benchmark-results/${name}.txt"
+          }
+          run small --workload small --workers 1,2,4,8 --repeat 5 \
+            --history-rows 1000,10000 --sync-probe 200
+          run mixed --workload mixed --workers 1,2,4,8 --repeat 5
+          run large --workload large --workers 1,2,4,8 --repeat 3
+          run many-small --workload many-small --workers 1,2,4,8 --repeat 3
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-${{ matrix.os }}
+          path: benchmark-results/
+          retention-days: 30
