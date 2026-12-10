@@ -30,6 +30,7 @@ const LANGUAGE_OPTIONS: Array<{ value: Language; label: string }> = [
   { value: "dutch_belgium", label: "Nederlands (België)" },
 ];
 
+type SettingsProblemSource = "settings-save" | "settings-apply";
 type Problem = { text: string; issues: PathIssue[] };
 
 function describe(error: unknown, t: Messages): Problem {
@@ -109,6 +110,8 @@ function App() {
   const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null);
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
+  const [settingsSaveProblem, setSettingsSaveProblem] = useState<Problem | null>(null);
+  const [settingsApplyProblem, setSettingsApplyProblem] = useState<Problem | null>(null);
   const [migrated, setMigrated] = useState(false);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [appVersion, setAppVersion] = useState("");
@@ -120,6 +123,7 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const lastSeq = useRef(0);
   const settingsRef = useRef<Settings | null>(null);
+  const settingsWriteQueueRef = useRef<Promise<void>>(Promise.resolve());
   const settingsOpenRef = useRef(false);
   const updatePromptOpenRef = useRef(false);
   const startupReadyRef = useRef(false);
@@ -127,6 +131,37 @@ function App() {
   const language: Language = settings?.ui.language ?? "english";
   const t = catalogues[language];
   const locale = localeTag[language];
+
+  function reportSettingsError(error: unknown, language: Language, source: SettingsProblemSource = "settings-save") {
+    const settingsProblem = describe(error, catalogues[language]);
+    if (source === "settings-apply") {
+      setSettingsApplyProblem(settingsProblem);
+    } else {
+      setSettingsSaveProblem(settingsProblem);
+    }
+  }
+
+  function clearSettingsSaveError() {
+    setSettingsSaveProblem(null);
+  }
+
+  function clearSettingsApplyError() {
+    setSettingsApplyProblem(null);
+  }
+
+  function clearNonSettingsProblem() {
+    setProblem(null);
+  }
+
+  // Serialize full snapshots so an older write cannot overwrite a newer setting.
+  const persistSettings = useCallback((next: Settings) => {
+    const write = settingsWriteQueueRef.current.then(() => ipc.saveSettings(next));
+    settingsWriteQueueRef.current = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    return write;
+  }, []);
 
   // Keep only the newest snapshot: events and command replies may overtake each other.
   const accept = useCallback((snap: SessionSnapshot) => {
@@ -144,13 +179,37 @@ function App() {
     setSettings(next);
     applyTheme(next.ui.theme);
     applyMotionPreference(next.ui.reduce_motion);
+    let saveFailed = false;
     try {
-      await ipc.saveSettings(next);
-      await ipc.applyUi(next.ui.language, next.ui.theme);
+      await persistSettings(next);
     } catch (error) {
-      setProblem(describe(error, catalogues[next.ui.language]));
+      saveFailed = true;
+      if (settingsRef.current === next) reportSettingsError(error, next.ui.language);
     }
-  }, []);
+    const currentSettings = settingsRef.current ?? next;
+    if (!saveFailed && currentSettings === next) clearSettingsSaveError();
+    let ui = currentSettings.ui;
+    while (true) {
+      try {
+        await ipc.applyUi(ui.language, ui.theme);
+      } catch (error) {
+        const latestUi = settingsRef.current?.ui;
+        if (latestUi && (latestUi.language !== ui.language || latestUi.theme !== ui.theme)) {
+          ui = latestUi;
+          continue;
+        }
+        reportSettingsError(error, ui.language, "settings-apply");
+        return;
+      }
+      const latestUi = settingsRef.current?.ui;
+      if (latestUi && (latestUi.language !== ui.language || latestUi.theme !== ui.theme)) {
+        ui = latestUi;
+        continue;
+      }
+      clearSettingsApplyError();
+      return;
+    }
+  }, [persistSettings]);
 
   const checkForUpdates = useCallback(async () => {
     setCheckingUpdates(true);
@@ -190,17 +249,18 @@ function App() {
       settingsRef.current = next;
       setSettings(next);
       try {
-        await ipc.saveSettings(next);
+        await persistSettings(next);
+        if (settingsRef.current === next) clearSettingsSaveError();
         if (closePrompt) {
           updatePromptOpenRef.current = false;
           setUpdatePromptOpen(false);
         }
         if (checkOnStart) void checkForUpdates();
       } catch (error) {
-        setProblem(describe(error, t));
+        if (settingsRef.current === next) reportSettingsError(error, next.ui.language);
       }
     },
-    [appVersion, checkForUpdates, t],
+    [appVersion, checkForUpdates, persistSettings],
   );
 
   const settingsDialogRef = useDialogFocus(settingsOpen, closeSettings);
@@ -223,7 +283,11 @@ function App() {
         setAppVersion(loaded.app_version);
         applyTheme(loaded.settings.ui.theme);
         applyMotionPreference(loaded.settings.ui.reduce_motion);
-        await ipc.applyUi(loaded.settings.ui.language, loaded.settings.ui.theme);
+        try {
+          await ipc.applyUi(loaded.settings.ui.language, loaded.settings.ui.theme);
+        } catch (error) {
+          setSettingsApplyProblem(describe(error, catalogues[loaded.settings.ui.language]));
+        }
         setFolders({
           source: loaded.settings.paths.source ?? "",
           destination: loaded.settings.paths.destination ?? "",
@@ -255,12 +319,25 @@ function App() {
     setPreview(null);
   }
 
+  function updateOptionSettings(next: Settings) {
+    updateSettings(next);
+    clearNonSettingsProblem();
+    void persistSettings(next).then(
+      () => {
+        if (settingsRef.current === next) clearSettingsSaveError();
+      },
+      (error) => {
+        if (settingsRef.current === next) reportSettingsError(error, next.ui.language);
+      },
+    );
+  }
+
   async function choose(field: Folder) {
     const selection = await open({ directory: true, multiple: false });
     if (typeof selection === "string") {
       setFolders((f) => ({ ...f, [field]: selection }));
       setPreview(null);
-      setProblem(null);
+      clearNonSettingsProblem();
     }
   }
 
@@ -268,19 +345,56 @@ function App() {
     if (!settings) return;
     setScanStatus(null);
     setBusy(true);
-    setProblem(null);
-    const next: Settings = { ...settings, paths: { source: folders.source, destination: folders.destination } };
+    clearNonSettingsProblem();
+    const currentSettings = settingsRef.current ?? settings;
+    const next: Settings = {
+      ...currentSettings,
+      paths: { source: folders.source, destination: folders.destination },
+    };
+    settingsRef.current = next;
     try {
-      await ipc.saveSettings(next);
-      updateSettings(next);
-      setPreview(await ipc.scan(folders.source, folders.destination, next));
-      setStep("preview");
-    } catch (e) {
-      setProblem(describe(e, t));
+      let settingsToPersist = next;
+      while (true) {
+        let saveFailed = false;
+        let saveError: unknown;
+        try {
+          await persistSettings(settingsToPersist);
+        } catch (error) {
+          saveFailed = true;
+          saveError = error;
+        }
+
+        const latestSettings = settingsRef.current ?? settingsToPersist;
+        if (latestSettings !== settingsToPersist) {
+          settingsToPersist = { ...latestSettings, paths: next.paths };
+          settingsRef.current = settingsToPersist;
+          continue;
+        }
+        if (saveFailed) {
+          if (settingsToPersist === next) settingsRef.current = currentSettings;
+          reportSettingsError(saveError, settingsToPersist.ui.language);
+          return;
+        }
+        break;
+      }
+
+      clearSettingsSaveError();
+      const latestSettings = settingsRef.current ?? settingsToPersist;
+      updateSettings(latestSettings);
+      try {
+        setPreview(await ipc.scan(folders.source, folders.destination, latestSettings));
+        setStep("preview");
+      } catch (error) {
+        setProblem(describe(error, t));
+      }
     } finally {
       setBusy(false);
       setScanStatus(null);
-      accept(await ipc.sessionState());
+      try {
+        accept(await ipc.sessionState());
+      } catch (error) {
+        setProblem(describe(error, t));
+      }
     }
   }
 
@@ -294,7 +408,7 @@ function App() {
   }
 
   async function startImport() {
-    setProblem(null);
+    clearNonSettingsProblem();
     await run(ipc.startImport, () => setStep("import"));
   }
 
@@ -386,7 +500,7 @@ function App() {
                   </Row>
                 ))}
               </Section>
-              <OptionsPanel settings={settings} registry={registry} disabled={busy} onChange={updateSettings} />
+              <OptionsPanel settings={settings} registry={registry} disabled={busy} onChange={updateOptionSettings} />
               <div className="action-row">
                 <p className="helper-text summary">
                   {!formatsChosen
@@ -462,19 +576,21 @@ function App() {
             />
           )}
 
-          {problem && (
-            <div className="result result-error" role="alert">
-              <strong>{problem.text}</strong>
-              {problem.issues.length > 0 && (
-                <ul>
-                  {problem.issues.map((i, n) => (
-                    <li key={`${i.code}-${n}`}>
-                      {t.errors[i.code]} <code>{i.path}</code>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
+          {[problem, settingsSaveProblem, settingsApplyProblem].map((currentProblem, index) =>
+            currentProblem && (
+              <div className="result result-error" role="alert" key={index}>
+                <strong>{currentProblem.text}</strong>
+                {currentProblem.issues.length > 0 && (
+                  <ul>
+                    {currentProblem.issues.map((i, n) => (
+                      <li key={`${i.code}-${n}`}>
+                        {t.errors[i.code]} <code>{i.path}</code>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ),
           )}
         </section>
 
