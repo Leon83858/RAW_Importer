@@ -604,3 +604,64 @@ jeweils mit dem lokalen Branch abgeglichen; der Code-Patch-Endstand ist
 `f8012c465f5759b2650ae966f7fef5c2d8f976e4`. `main`, Releases und Force-Pushes
 wurden nicht verändert.
 
+
+## Zyklus 7 – Final Hardening und Release Readiness
+
+Audit: [CYCLE_7_AUDIT.md](../Zyklus%2007/CYCLE_7_AUDIT.md). Abschluss:
+[CYCLE_7_REPORT.md](../Zyklus%2007/CYCLE_7_REPORT.md). Benchmarks:
+[Zyklus 07/BENCHMARKING.md](../Zyklus%2007/BENCHMARKING.md).
+
+Ausgangsstand war `1cee351` (Code `f8012c4`), lokal und remote synchron. Der
+äußere Arbeitsordner ist ein separates Dokumentationsrepository und wurde
+nicht verwendet.
+
+Auf `feature/quality-improvements` gepushte Patches:
+
+- `14e37cb`: CI-Job „Security audit“ (`cargo audit`, `npm audit` und
+  `npm audit --omit=dev`, jeweils ohne Ignore-Liste).
+- `921da0c`, `1ff5197`:
+  - Benchmark-Harness mit den Lasten small, many-small, mixed und large;
+  - Worker 1/2/4/8, Wiederholungen und Statistik;
+  - History-Writes mit 1.000 und 10.000 Zeilen sowie Durability-Probe;
+  - Workflow `benchmark.yml` für Linux, macOS und Windows;
+  - Review-Befunde (2× P0) vor dem Push behoben.
+- `d83a727`, `92a1d56`: Copier-Fehlertests für ausgeworfenes Ziel, gezogene
+  Quelle, entzogene Schreibrechte, Unicode-Namen und überlange Temp-Namen.
+- `0297ce4`:
+  - nativer macOS-E2E über `tauri-plugin-wdio-webdriver`, optional, nur für
+    macOS, nur im Feature `e2e-webdriver` und mit eigener
+    E2E-Capability-Konfiguration;
+  - semantische Journal- und History-Assertions auf allen Plattformen.
+- `03b7733`: Tauri 2.13 (gtk 0.19, glib 0.22). Beseitigt RUSTSEC-2024-0429
+  (glib, unsound) und RUSTSEC-2024-0370 (proc-macro-error); die
+  npm-Tauri-Pakete wurden passend angehoben.
+
+CI: alle Läufe erfolgreich, zuletzt
+[48568318805](https://github.com/Leon83858/RAW_Importer/actions/runs/48568318805)
+auf `03b7733`:
+
+- 8/8 Jobs;
+- native E2E auf `ubuntu-22.04`, `windows-2022` und `macos-latest`;
+- 152 + 1 Workspace-Tests (Ubuntu), 151 Core-Tests (macOS), 142 Core-Tests
+  (Windows);
+- 0 Vulnerabilities und 4 unmaintained-Warnungen (`chrono`, `zbus_names`,
+  `zvariant`, `zvariant_derive`).
+
+Benchmark-Lauf
+[48563151024](https://github.com/Leon83858/RAW_Importer/actions/runs/48563151024):
+Bei kleinen Dateien machen die Durability-Syncs 39 % (Linux), 47 % (macOS)
+und 68 % (Windows) der Transferzeit aus. Über 2 Worker hinaus gibt es keinen Gewinn mehr. Es gab
+keine Optimierung und keine Änderung an Integritätsmechanismen.
+
+Neue P3-Befunde:
+
+- Dateinamen ab 217 Byte scheitern an der Länge des Temp-Namens.
+- Ein ausgeworfenes Ziel meldet `SourceVanished`.
+
+Release-Empfehlung: **CONDITIONALLY READY**. Bedingungen:
+
+- signierte und notarisierte Installer;
+- manueller Kamera-Karten-Import und Audiotest je Plattform;
+- grüne CI auf dem Release-Commit.
+
+`main`, Tags und Releases wurden nicht verändert.
