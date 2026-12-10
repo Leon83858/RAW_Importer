@@ -2936,7 +2936,7 @@ dependencies = [
 
 [[package]]
 name = "raw-importer-app"
-version = "3.0.1"
+version = "3.1.0"
 dependencies = [
  "raw-importer-core",
  "reqwest",
@@ -2950,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "raw-importer-core"
-version = "3.0.1"
+version = "3.1.0"
 dependencies = [
  "chrono",
  "filetime",
