@@ -42,6 +42,59 @@ function applyTheme(theme: ThemeMode) {
   document.documentElement.dataset.theme = theme;
 }
 
+function useDialogFocus(open: boolean, onEscape: () => void) {
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const onEscapeRef = useRef(onEscape);
+
+  useEffect(() => {
+    onEscapeRef.current = onEscape;
+  }, [onEscape]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!open || !dialog) return;
+    const activeDialog = dialog;
+
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focusableSelector =
+      'button:not(:disabled), input:not(:disabled):not([type="hidden"]), select:not(:disabled), textarea:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+    const focusableElements = () => Array.from(activeDialog.querySelectorAll<HTMLElement>(focusableSelector));
+    const focusable = focusableElements();
+    (focusable[0] ?? activeDialog).focus();
+
+    function trapFocus(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onEscapeRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+
+      const current = focusableElements();
+      const first = current[0];
+      const last = current[current.length - 1];
+      if (!first || !last) {
+        event.preventDefault();
+        activeDialog.focus();
+      } else if (event.shiftKey && (document.activeElement === first || !activeDialog.contains(document.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (document.activeElement === last || !activeDialog.contains(document.activeElement))) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+
+    document.addEventListener("keydown", trapFocus);
+    return () => {
+      document.removeEventListener("keydown", trapFocus);
+      if (previousFocus?.isConnected) previousFocus.focus();
+    };
+  }, [open]);
+
+  return dialogRef;
+}
+
 function App() {
   const [registry, setRegistry] = useState<FormatDescriptor[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -63,6 +116,9 @@ function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const lastSeq = useRef(0);
   const settingsRef = useRef<Settings | null>(null);
+  const settingsOpenRef = useRef(false);
+  const updatePromptOpenRef = useRef(false);
+  const startupReadyRef = useRef(false);
 
   const language: Language = settings?.ui.language ?? "english";
   const t = catalogues[language];
@@ -99,6 +155,17 @@ function App() {
     }
   }, []);
 
+  const openSettings = useCallback(() => {
+    if (!startupReadyRef.current || settingsOpenRef.current || updatePromptOpenRef.current) return;
+    settingsOpenRef.current = true;
+    setSettingsOpen(true);
+  }, []);
+
+  const closeSettings = useCallback(() => {
+    settingsOpenRef.current = false;
+    setSettingsOpen(false);
+  }, []);
+
   const saveUpdatePreference = useCallback(
     async (checkOnStart: boolean, closePrompt: boolean) => {
       const current = settingsRef.current;
@@ -115,7 +182,10 @@ function App() {
       setSettings(next);
       try {
         await ipc.saveSettings(next);
-        if (closePrompt) setUpdatePromptOpen(false);
+        if (closePrompt) {
+          updatePromptOpenRef.current = false;
+          setUpdatePromptOpen(false);
+        }
         if (checkOnStart) void checkForUpdates();
       } catch (error) {
         setProblem(describe(error, t));
@@ -124,13 +194,16 @@ function App() {
     [appVersion, checkForUpdates, t],
   );
 
+  const settingsDialogRef = useDialogFocus(settingsOpen, closeSettings);
+  const updateDialogRef = useDialogFocus(updatePromptOpen, () => void saveUpdatePreference(false, true));
+
   useEffect(() => {
     const unlisteners: Array<() => void> = [];
     void ipc.onProgress(accept).then((fn) => unlisteners.push(fn));
     void ipc.onScanProgress(setScanStatus).then((fn) => unlisteners.push(fn));
     void ipc
       .onMenu((action) => {
-        if (action.kind === "open_settings") setSettingsOpen(true);
+        if (action.kind === "open_settings") openSettings();
       })
       .then((fn) => unlisteners.push(fn));
     void Promise.all([ipc.formatRegistry(), ipc.loadSettings(), ipc.sessionState()])
@@ -149,16 +222,18 @@ function App() {
         setWarnings(loaded.warnings);
         if (loaded.settings.updates.prompted_for_version !== loaded.app_version) {
           setUpdatePromptAutoCheck(loaded.settings.updates.check_on_start);
+          updatePromptOpenRef.current = true;
           setUpdatePromptOpen(true);
         } else if (loaded.settings.updates.check_on_start) {
           void checkForUpdates();
         }
+        startupReadyRef.current = true;
         accept(state);
         if (RUNNING.includes(state.state)) setStep("import");
       })
       .catch((e) => setProblem(describe(e, catalogues.english)));
     return () => unlisteners.forEach((fn) => fn());
-  }, [accept, changeUi, checkForUpdates]);
+  }, [accept, changeUi, checkForUpdates, openSettings]);
 
   useEffect(() => {
     document.documentElement.lang = locale;
@@ -401,7 +476,9 @@ function App() {
         {settingsOpen && settings && (
           <div className="settings-dialog-backdrop">
             <section
+              ref={settingsDialogRef}
               className="settings-dialog"
+              tabIndex={-1}
               role="dialog"
               aria-modal="true"
               aria-labelledby="settings-title"
@@ -411,7 +488,7 @@ function App() {
                   <p className="eyebrow">RAW IMPORTER {appVersion}</p>
                   <h2 id="settings-title">{t.settingsTitle}</h2>
                 </div>
-                <button className="secondary-button settings-close-button" onClick={() => setSettingsOpen(false)}>
+                <button className="secondary-button settings-close-button" onClick={closeSettings}>
                   {t.settingsClose}
                 </button>
               </header>
@@ -495,7 +572,9 @@ function App() {
         {updatePromptOpen && settings && (
           <div className="update-dialog-backdrop">
             <section
+              ref={updateDialogRef}
               className="update-dialog"
+              tabIndex={-1}
               role="dialog"
               aria-modal="true"
               aria-labelledby="update-prompt-title"
