@@ -7,6 +7,10 @@ rust-version.workspace = true
 
 [features]
 e2e = []
+# macOS native E2E only: embeds a W3C WebDriver server (tauri-driver has no
+# WKWebView support). Never enabled for release builds; see
+# tauri.e2e-macos.conf.json for its separate capability.
+e2e-webdriver = ["e2e", "dep:tauri-plugin-wdio-webdriver"]
 
 [build-dependencies]
 tauri-build = { version = "~2.7.3", features = [] }
@@ -18,3 +22,6 @@ serde = { workspace = true }
 tauri = { version = "~2.12.4", features = [] }
 tauri-plugin-dialog = "~2.8.4"
 tauri-plugin-opener = "~2.7.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+tauri-plugin-wdio-webdriver = { version = "=1.5.1", optional = true }

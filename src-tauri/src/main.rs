@@ -14,6 +14,8 @@ fn main() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init());
+    #[cfg(all(feature = "e2e-webdriver", target_os = "macos"))]
+    let builder = builder.plugin(tauri_plugin_wdio_webdriver::init());
 
     builder
         .setup(move |app| {

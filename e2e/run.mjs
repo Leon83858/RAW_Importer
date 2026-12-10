@@ -8,9 +8,13 @@ const npmCli = process.env.npm_execpath;
 if (!npmCli) {
   throw new Error("Run the E2E suite with `npm run test:e2e`");
 }
-if (process.platform !== "linux" && process.platform !== "win32") {
-  throw new Error("Native tauri-driver E2E is supported on Linux and Windows only");
+if (!["linux", "win32", "darwin"].includes(process.platform)) {
+  throw new Error("Native E2E is supported on Linux, Windows and macOS only");
 }
+// tauri-driver has no WKWebView backend. On macOS the E2E build embeds a
+// W3C WebDriver server instead (feature `e2e-webdriver`, macOS-only config).
+const embeddedDriver = process.platform === "darwin";
+const driverName = embeddedDriver ? "embedded WebDriver" : "tauri-driver";
 
 const repo = process.cwd();
 const tempRoot = await mkdtemp(join(tmpdir(), "raw-importer-e2e-"));
@@ -89,10 +93,60 @@ async function listFiles(directory) {
   return files;
 }
 
+async function verifyJournal(path) {
+  const events = (await readFile(path, "utf8"))
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .map((line) => JSON.parse(line));
+  const count = (name) => events.filter((event) => event.event === name).length;
+  const finished = events.filter((event) => event.event === "session_finished");
+  if (count("session_started") !== 1 || count("file_started") !== 2 || count("file_finished") !== 2) {
+    throw new Error(`Unexpected recovery journal events: ${JSON.stringify(events.map((e) => e.event))}`);
+  }
+  if (finished.length !== 1 || finished[0].status !== "completed") {
+    throw new Error(`Recovery journal does not end with a completed session: ${JSON.stringify(finished)}`);
+  }
+}
+
+async function verifyHistory(path) {
+  if ((await stat(path)).size === 0) throw new Error("Import history database is empty");
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import("node:sqlite"));
+  } catch {
+    console.warn("node:sqlite is unavailable; history content was not inspected");
+    return;
+  }
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    const sessions = database
+      .prepare("SELECT status, total_files, imported_files, failed_files FROM import_sessions")
+      .all();
+    const files = database.prepare("SELECT outcome FROM import_files").all();
+    const session = sessions[0];
+    if (
+      sessions.length !== 1 ||
+      session.status !== "completed" ||
+      Number(session.total_files) !== 2 ||
+      Number(session.imported_files) !== 2 ||
+      Number(session.failed_files) !== 0
+    ) {
+      throw new Error(`Unexpected import history session: ${JSON.stringify(sessions)}`);
+    }
+    if (files.length !== 2 || files.some((file) => file.outcome !== "imported")) {
+      throw new Error(`Unexpected import history files: ${JSON.stringify(files)}`);
+    }
+  } finally {
+    database.close();
+  }
+}
+
 async function runNativeImport() {
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
-  const driver = spawn("tauri-driver", ["--port", String(port)], { stdio: "inherit", env });
+  const driver = embeddedDriver
+    ? spawn(binary, [], { stdio: "inherit", env: { ...env, TAURI_WEBDRIVER_PORT: String(port) } })
+    : spawn("tauri-driver", ["--port", String(port)], { stdio: "inherit", env });
   let driverFailure;
   driver.on("error", (error) => {
     driverFailure = error;
@@ -100,11 +154,11 @@ async function runNativeImport() {
 
   let sessionId;
   try {
-    const deadline = Date.now() + 30_000;
+    const deadline = Date.now() + (embeddedDriver ? 60_000 : 30_000);
     let ready = false;
     while (Date.now() < deadline) {
       if (driverFailure) throw driverFailure;
-      if (driver.exitCode !== null) throw new Error(`tauri-driver exited with ${driver.exitCode}`);
+      if (driver.exitCode !== null) throw new Error(`${driverName} exited with ${driver.exitCode}`);
       try {
         const status = await request(baseUrl, "GET", "/status");
         if (status.ready) {
@@ -116,18 +170,18 @@ async function runNativeImport() {
       }
       await new Promise((resolveDelay) => setTimeout(resolveDelay, 250));
     }
-    if (!ready) throw new Error("tauri-driver did not become ready");
+    if (!ready) throw new Error(`${driverName} did not become ready`);
 
     const session = await request(baseUrl, "POST", "/session", {
       capabilities: {
-        alwaysMatch: {
-          browserName: "wry",
-          "tauri:options": { application: binary, webviewOptions: {} },
-        },
+        // The embedded server runs inside the already started app.
+        alwaysMatch: embeddedDriver
+          ? {}
+          : { browserName: "wry", "tauri:options": { application: binary, webviewOptions: {} } },
       },
     });
     sessionId = session.sessionId;
-    if (!sessionId) throw new Error("tauri-driver returned no WebDriver session ID");
+    if (!sessionId) throw new Error(`${driverName} returned no WebDriver session ID`);
 
     const command = (method, path, body) =>
       request(baseUrl, method, `/session/${sessionId}${path}`, body);
@@ -203,12 +257,8 @@ async function runNativeImport() {
     }
     await waitForElement(".progress-view .result-success");
     await access(join(appData, "config", "settings.json"));
-    if ((await stat(join(appData, "history.sqlite"))).size === 0) {
-      throw new Error("Import history database is empty");
-    }
-    if ((await stat(join(appData, "recovery-journal.jsonl"))).size === 0) {
-      throw new Error("Recovery journal is empty");
-    }
+    await verifyJournal(join(appData, "recovery-journal.jsonl"));
+    await verifyHistory(join(appData, "history.sqlite"));
   } finally {
     if (sessionId) await request(baseUrl, "DELETE", `/session/${sessionId}`).catch((error) => {
       console.error("Could not close the WebDriver session:", error);
@@ -244,9 +294,9 @@ try {
     "--debug",
     "--no-bundle",
     "--features",
-    "e2e",
+    embeddedDriver ? "e2e-webdriver" : "e2e",
     "--config",
-    "src-tauri/tauri.e2e.conf.json",
+    embeddedDriver ? "src-tauri/tauri.e2e-macos.conf.json" : "src-tauri/tauri.e2e.conf.json",
   ]);
   await access(binary);
   await runNativeImport();

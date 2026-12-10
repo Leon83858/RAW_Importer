@@ -1,0 +1,18 @@
+{
+  "build": {
+    "beforeBuildCommand": "npm run build -- --mode e2e"
+  },
+  "app": {
+    "security": {
+      "capabilities": [
+        "main-capability",
+        {
+          "identifier": "e2e-webdriver",
+          "description": "macOS E2E builds only: lets the embedded WebDriver server drive the main window.",
+          "windows": ["main"],
+          "permissions": ["wdio-webdriver:default"]
+        }
+      ]
+    }
+  }
+}

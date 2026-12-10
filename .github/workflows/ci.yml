@@ -167,7 +167,9 @@ jobs:
       matrix:
         # windows-2025-vs2026 currently fails to establish a WebView2
         # DevTools session; rust-core still covers windows-latest.
-        os: [ubuntu-22.04, windows-2022]
+        # macOS has no tauri-driver backend; its E2E build embeds a WebDriver
+        # server behind the `e2e-webdriver` feature instead.
+        os: [ubuntu-22.04, windows-2022, macos-latest]
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -203,6 +205,7 @@ jobs:
           $PWD.Path >> $env:GITHUB_PATH
 
       - name: Install tauri-driver
+        if: runner.os != 'macOS'
         run: cargo install tauri-driver --version 2.0.0 --locked
 
       - name: Install frontend and E2E dependencies
@@ -213,5 +216,5 @@ jobs:
         run: xvfb-run --auto-servernum npm run test:e2e
 
       - name: Run native E2E
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' || runner.os == 'macOS'
         run: npm run test:e2e
