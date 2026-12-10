@@ -442,10 +442,13 @@ wurde durch die Tauri-Buildskripte erzeugt und vor dem Commit entfernt.
   bestätigten nach dem Code-Push denselben SHA
   (`324f07c7fe5848c84f0f627602e258749ce1717a`). Der Remote-Blob von
   `crates/core/src/session.rs` entsprach ebenfalls dem lokalen Commit.
+- Der Bericht-Follow-up `22993fb0ab3f3064271922d33f5511ce90781710`
+  wurde ebenfalls gepusht; GitHub-API und beide lokalen Ref-SHAs stimmten
+  überein. Der dadurch ausgelöste dokumentations-only CI-Lauf
+  `48506678381` bestand ebenfalls mit allen vier Jobs.
 - `main` blieb unverändert bei
-  `09e652b7655d070cf1c4a187b724782a35f5796b`. Der Bericht wird zusammen
-  mit dem finalen externen Dokumentationsabgleich noch als
-  Bericht-Follow-up gepusht.
+  `09e652b7655d070cf1c4a187b724782a35f5796b`. Der Bericht wurde mit
+  dem externen Dokumentationsabgleich im Feature-Branch nachgeführt.
 - Der externe Dokumentations-Branch hat keinen Remote; es gibt dafür
   keinen Push- oder Remote-Verifikationsstatus.
 
