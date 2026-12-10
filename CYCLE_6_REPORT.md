@@ -2,7 +2,7 @@
 
 **Zielbranch:** `feature/quality-improvements`
 
-**Geprüfter HEAD:** `f8012c465f5759b2650ae966f7fef5c2d8f976e4`
+**Geprüfter HEAD:** `645fad60cc192a36682d3075716adcbab06922b9`
 
 **Status:** Abgeschlossen; keine Releases oder Änderungen an `main`.
 
@@ -81,9 +81,10 @@ Remote-CI:
 | Windows-E2E-Fix `7d933f8` / [48544958843](https://github.com/Leon83858/RAW_Importer/actions/runs/48544958843) | Alle sechs Jobs bestanden; Linux- und Windows-2022-E2E erfolgreich |
 | Audio `e175f2b` / [48547262356](https://github.com/Leon83858/RAW_Importer/actions/runs/48547262356) | Alle sechs Jobs bestanden |
 | Benchmark `f8012c4` / [48548265843](https://github.com/Leon83858/RAW_Importer/actions/runs/48548265843) | Alle sechs Jobs bestanden; Linux- und Windows-2022-E2E erfolgreich |
+| Berichte/README `645fad6` / [48549072814](https://github.com/Leon83858/RAW_Importer/actions/runs/48549072814) | Alle sechs Jobs bestanden |
 
 Remote-Branch und lokaler HEAD wurden auf
-`f8012c465f5759b2650ae966f7fef5c2d8f976e4` abgeglichen.
+`645fad60cc192a36682d3075716adcbab06922b9` abgeglichen.
 
 ## Architektur und Dokumentation
 

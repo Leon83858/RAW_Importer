@@ -572,11 +572,13 @@ gepusht:
 - `f8012c465f5759b2650ae966f7fef5c2d8f976e4`: reproduzierbares synthetisches
   Release-Benchmark-Harness und `BENCHMARKING.md`.
 
-Alle drei maßgeblichen CI-Läufe bestanden vollständig: [48544958843](https://github.com/Leon83858/RAW_Importer/actions/runs/48544958843),
+Alle drei Code-Patch-CI-Läufe bestanden vollständig: [48544958843](https://github.com/Leon83858/RAW_Importer/actions/runs/48544958843),
 [48547262356](https://github.com/Leon83858/RAW_Importer/actions/runs/48547262356)
 und [48548265843](https://github.com/Leon83858/RAW_Importer/actions/runs/48548265843).
 Die nativen E2E-Jobs bestanden auf Ubuntu 22.04 und Windows 2022. macOS
 erhält Core-CI, aber keinen nativen E2E-Nachweis.
+Der Bericht-/README-Commit `645fad60cc192a36682d3075716adcbab06922b9`
+bestand ebenfalls mit allen sechs Jobs in [48549072814](https://github.com/Leon83858/RAW_Importer/actions/runs/48549072814).
 
 Lokale Rust-Formatierung, Clippy und Workspace-Tests (146 Core-Tests plus
 1 Tauri-Shell-Test) bestanden. Frontend-Tests (8), Lint, TypeScript und
@@ -598,6 +600,6 @@ steht in [CYCLE_6_REPORT.md](./CYCLE_6_REPORT.md), die Auditdetails in
 [CYCLE_6_AUDIT.md](./CYCLE_6_AUDIT.md).
 
 Remote-Verifikation: lokaler und Remote-HEAD stimmen auf
-`f8012c465f5759b2650ae966f7fef5c2d8f976e4` überein. `main`, Releases und
+`645fad60cc192a36682d3075716adcbab06922b9` überein. `main`, Releases und
 Force-Pushes wurden nicht verändert.
 
