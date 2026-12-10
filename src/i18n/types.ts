@@ -41,6 +41,8 @@ export interface Messages {
   settingsAppearance: string;
   settingsAppearanceLabel: string;
   settingsReduceMotion: string;
+  settingsFeedback: string;
+  settingsSoundFeedback: string;
   themeSystem: string;
   themeLight: string;
   themeDark: string;

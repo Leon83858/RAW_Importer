@@ -29,6 +29,8 @@ export const de: Messages = {
   settingsAppearance: "Erscheinungsbild",
   settingsAppearanceLabel: "Design",
   settingsReduceMotion: "Bewegung reduzieren",
+  settingsFeedback: "Audio-Feedback",
+  settingsSoundFeedback: "Importtöne abspielen",
   themeSystem: "System",
   themeLight: "Hell",
   themeDark: "Dunkel",

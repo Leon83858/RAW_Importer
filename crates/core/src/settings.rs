@@ -95,6 +95,7 @@ pub struct UiSettings {
     pub language: Language,
     pub theme: ThemeMode,
     pub reduce_motion: bool,
+    pub sound_feedback: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +135,7 @@ impl Default for UiSettings {
             language: Language::English,
             theme: ThemeMode::System,
             reduce_motion: false,
+            sound_feedback: false,
         }
     }
 }
@@ -639,19 +641,27 @@ mod tests {
     fn reduced_motion_setting_defaults_and_round_trips() {
         let mut settings = Settings::default();
         assert!(!settings.ui.reduce_motion);
+        assert!(!settings.ui.sound_feedback);
 
         settings.ui.reduce_motion = true;
+        settings.ui.sound_feedback = true;
         let value = serde_json::to_value(&settings).unwrap();
         let restored: Settings = serde_json::from_value(value.clone()).unwrap();
         assert!(restored.ui.reduce_motion);
+        assert!(restored.ui.sound_feedback);
 
         let mut old_value = value;
         old_value["ui"]
             .as_object_mut()
             .unwrap()
             .remove("reduce_motion");
+        old_value["ui"]
+            .as_object_mut()
+            .unwrap()
+            .remove("sound_feedback");
         let restored: Settings = serde_json::from_value(old_value).unwrap();
         assert!(!restored.ui.reduce_motion);
+        assert!(!restored.ui.sound_feedback);
     }
 
     #[test]

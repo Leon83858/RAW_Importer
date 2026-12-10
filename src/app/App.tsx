@@ -14,6 +14,11 @@ import { ipc, isPathIssueList, isSessionError } from "../services/ipc";
 import { catalogues, localeTag, type Messages } from "../i18n/catalogues";
 import { I18nProvider } from "../i18n/context";
 import { formatBytes } from "../lib/format";
+import {
+  activateAudioFeedback,
+  notifySessionFeedback,
+  playImportFeedback,
+} from "../lib/audioFeedback";
 import { OptionsPanel, Row, Section } from "../features/import/OptionsPanel";
 import { ProgressView } from "../features/import/ProgressView";
 import { ScanProgress } from "../features/import/ScanProgress";
@@ -109,6 +114,7 @@ function App() {
   const [preview, setPreview] = useState<ScanPreview | null>(null);
   const [scanStatus, setScanStatus] = useState<ScanStatus | null>(null);
   const [snapshot, setSnapshot] = useState<SessionSnapshot | null>(null);
+  const [activeImportSessionId, setActiveImportSessionId] = useState<string | null>(null);
   const [problem, setProblem] = useState<Problem | null>(null);
   const [settingsSaveProblem, setSettingsSaveProblem] = useState<Problem | null>(null);
   const [settingsApplyProblem, setSettingsApplyProblem] = useState<Problem | null>(null);
@@ -127,6 +133,7 @@ function App() {
   const settingsOpenRef = useRef(false);
   const updatePromptOpenRef = useRef(false);
   const startupReadyRef = useRef(false);
+  const handledAudioFeedbackRef = useRef(new Set<string>());
 
   const language: Language = settings?.ui.language ?? "english";
   const t = catalogues[language];
@@ -169,6 +176,20 @@ function App() {
     lastSeq.current = snap.seq;
     setSnapshot(snap);
   }, []);
+
+  useEffect(() => {
+    const outcome = snapshot?.result?.end ?? (snapshot?.state === "failed" ? "failed" : null);
+    const sessionId = snapshot?.result?.session_id ?? snapshot?.session_id;
+    if (!outcome || !sessionId) return;
+    notifySessionFeedback(
+      handledAudioFeedbackRef.current,
+      activeImportSessionId,
+      sessionId,
+      outcome,
+      settings?.ui.sound_feedback ?? false,
+      (outcome) => void playImportFeedback(outcome),
+    );
+  }, [activeImportSessionId, settings?.ui.sound_feedback, snapshot]);
 
   /** Persist UI preferences and re-label the native Settings menu item. */
   const changeUi = useCallback(async (patch: Partial<Settings["ui"]>) => {
@@ -303,7 +324,10 @@ function App() {
         }
         startupReadyRef.current = true;
         accept(state);
-        if (RUNNING.includes(state.state)) setStep("import");
+        if (RUNNING.includes(state.state)) {
+          setActiveImportSessionId(state.session_id);
+          setStep("import");
+        }
       })
       .catch((e) => setProblem(describe(e, catalogues.english)));
     return () => unlisteners.forEach((fn) => fn());
@@ -421,19 +445,28 @@ function App() {
 
   async function startImport() {
     clearNonSettingsProblem();
-    await run(ipc.startImport, () => setStep("import"));
+    await run(async () => {
+      if (settingsRef.current?.ui.sound_feedback) await activateAudioFeedback();
+      const sessionId = await ipc.startImport();
+      setActiveImportSessionId(sessionId);
+      return sessionId;
+    }, () => setStep("import"));
   }
 
   async function finish() {
     await run(ipc.reset, (snap) => {
       accept(snap);
+      setActiveImportSessionId(null);
       setPreview(null);
       setStep("setup");
     });
   }
 
   async function backToSetup() {
-    await run(ipc.reset, accept);
+    await run(ipc.reset, (snap) => {
+      accept(snap);
+      setActiveImportSessionId(null);
+    });
     setStep("setup");
   }
 
@@ -676,6 +709,22 @@ function App() {
                     type="checkbox"
                     checked={settings.ui.reduce_motion}
                     onChange={(event) => void changeUi({ reduce_motion: event.target.checked })}
+                  />
+                </label>
+              </section>
+
+              <section className="settings-group" aria-labelledby="settings-feedback-heading">
+                <h3 id="settings-feedback-heading">{t.settingsFeedback}</h3>
+                <label className="settings-row settings-toggle-row">
+                  <span>{t.settingsSoundFeedback}</span>
+                  <input
+                    type="checkbox"
+                    checked={settings.ui.sound_feedback}
+                    onChange={(event) => {
+                      const enabled = event.target.checked;
+                      void changeUi({ sound_feedback: enabled });
+                      if (enabled) void activateAudioFeedback();
+                    }}
                   />
                 </label>
               </section>

@@ -24,7 +24,7 @@ const progress: Progress = {
 };
 
 function snapshot(state: ImportState, result: SessionSnapshot["result"] = null): SessionSnapshot {
-  return { seq: 1, state, progress, result, error: null };
+  return { seq: 1, state, session_id: null, progress, result, error: null };
 }
 
 function renderProgressView(value: SessionSnapshot) {

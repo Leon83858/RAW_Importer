@@ -181,6 +181,7 @@ pub struct SessionSnapshot {
     #[cfg_attr(feature = "typescript", ts(type = "number"))]
     pub seq: u64,
     pub state: ImportState,
+    pub session_id: Option<String>,
     pub progress: Option<Progress>,
     pub result: Option<ImportResult>,
     /// User-facing reason for `Failed`.
@@ -246,6 +247,7 @@ impl Tracker {
 
 struct Inner {
     state: ImportState,
+    session_id: Option<String>,
     prepared: Option<Prepared>,
     tracker: Option<Tracker>,
     result: Option<ImportResult>,
@@ -333,6 +335,7 @@ impl ImportSession {
                 seq: std::sync::atomic::AtomicU64::new(0),
                 inner: Mutex::new(Inner {
                     state: ImportState::Idle,
+                    session_id: None,
                     prepared: None,
                     tracker: None,
                     result: None,
@@ -434,6 +437,7 @@ impl ImportSession {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner()) = control.clone();
             inner.prepared = None;
+            inner.session_id = None;
             inner.tracker = None;
             inner.result = None;
             inner.error = None;
@@ -601,7 +605,9 @@ impl ImportSession {
             });
             inner.result = None;
             inner.error = None;
-            (prepared, new_session_id())
+            let session_id = new_session_id();
+            inner.session_id = Some(session_id.clone());
+            (prepared, session_id)
         };
 
         let session = self.clone();
@@ -952,6 +958,7 @@ impl ImportSession {
     pub fn reset(&self) -> Result<SessionSnapshot, SessionError> {
         let mut inner = self.lock();
         Self::step(&mut inner, Command::Reset)?;
+        inner.session_id = None;
         inner.prepared = None;
         inner.tracker = None;
         inner.result = None;
@@ -965,6 +972,7 @@ fn snapshot_of(shared: &Shared, inner: &Inner) -> SessionSnapshot {
         // Taken while `inner` is locked, so seq order equals state order.
         seq: shared.seq.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1,
         state: inner.state,
+        session_id: inner.session_id.clone(),
         progress: inner.tracker.as_ref().map(|t| t.progress.clone()),
         result: inner.result.clone(),
         error: inner.error.clone(),
@@ -1248,15 +1256,19 @@ mod tests {
         session
             .scan(&source, &destination, Settings::default())
             .unwrap();
+        assert!(session.snapshot().session_id.is_none());
 
         let (tx, rx) = mpsc::channel::<SessionSnapshot>();
-        session
+        let session_id = session
             .start_import(move |snap| {
                 let _ = tx.send(snap);
             })
             .unwrap();
         let snapshots = collect_until_terminal(&rx);
 
+        assert!(snapshots
+            .iter()
+            .all(|snapshot| { snapshot.session_id.as_deref() == Some(session_id.as_str()) }));
         assert_eq!(snapshots.last().unwrap().state, ImportState::Completed);
         let finalizing_index = snapshots
             .iter()

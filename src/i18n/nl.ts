@@ -29,6 +29,8 @@ export const nl: Messages = {
   settingsAppearance: "Weergave",
   settingsAppearanceLabel: "Thema",
   settingsReduceMotion: "Beweging verminderen",
+  settingsFeedback: "Geluidsfeedback",
+  settingsSoundFeedback: "Importgeluiden afspelen",
   themeSystem: "Systeem",
   themeLight: "Licht",
   themeDark: "Donker",

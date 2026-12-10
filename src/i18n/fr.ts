@@ -32,6 +32,8 @@ export const fr: Messages = {
   settingsAppearance: "Apparence",
   settingsAppearanceLabel: "Thème",
   settingsReduceMotion: "Réduire les animations",
+  settingsFeedback: "Retour sonore",
+  settingsSoundFeedback: "Jouer un son à la fin de l’import",
   themeSystem: "Système",
   themeLight: "Clair",
   themeDark: "Sombre",

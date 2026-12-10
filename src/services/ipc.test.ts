@@ -23,7 +23,7 @@ const settings: Settings = {
     force_rehash: false,
   },
   updates: { check_on_start: false, prompted_for_version: null },
-  ui: { language: "english", theme: "system", reduce_motion: false },
+  ui: { language: "english", theme: "system", reduce_motion: false, sound_feedback: false },
 };
 
 afterEach(() => {
