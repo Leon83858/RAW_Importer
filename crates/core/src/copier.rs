@@ -370,4 +370,134 @@ mod tests {
         assert_eq!(r.bytes, 0);
         assert!(dst.exists());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn destination_directory_removed_during_copy_fails_without_a_final_file() {
+        // Simulates an ejected target volume: the destination folder vanishes
+        // while the temp file is still being written.
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("a.arw");
+        std::fs::write(&src, vec![3u8; 200_000]).unwrap();
+        let target = t.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let dst = target.join("a.arw");
+        let removed_target = target.clone();
+        let mut removed = false;
+        let err = copy_file(&src, &dst, &opts(), &Control::default(), move |_| {
+            if !removed {
+                removed = true;
+                std::fs::remove_dir_all(&removed_target).unwrap();
+            }
+        })
+        .unwrap_err();
+        assert!(matches!(err, CoreError::Io { .. }), "{err:?}");
+        assert!(!dst.exists());
+        assert!(!target.exists());
+        assert_eq!(std::fs::read(&src).unwrap(), vec![3u8; 200_000]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_removed_during_copy_is_reported_as_vanished() {
+        // Simulates a memory card pulled mid-copy: the source folder vanishes
+        // while its file is still open for reading.
+        let t = tempfile::tempdir().unwrap();
+        let card = t.path().join("card");
+        std::fs::create_dir(&card).unwrap();
+        let src = card.join("a.arw");
+        std::fs::write(&src, vec![5u8; 200_000]).unwrap();
+        let dst = t.path().join("b.arw");
+        let removed_card = card.clone();
+        let mut removed = false;
+        let err = copy_file(&src, &dst, &opts(), &Control::default(), move |_| {
+            if !removed {
+                removed = true;
+                std::fs::remove_dir_all(&removed_card).unwrap();
+            }
+        })
+        .unwrap_err();
+        assert_eq!(err.code(), crate::error::ErrorCode::SourceVanished, "{err:?}");
+        assert!(!dst.exists());
+        assert!(leftovers(t.path()).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_permission_revoked_before_finalising_keeps_only_an_attributable_temp_file() {
+        use std::os::unix::fs::PermissionsExt;
+
+        // SAFETY: geteuid has no preconditions and only reads process state.
+        if unsafe { libc::geteuid() } == 0 {
+            // Permission bits do not restrict root; the scenario is not reproducible.
+            return;
+        }
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("a.arw");
+        std::fs::write(&src, vec![9u8; 200_000]).unwrap();
+        let target = t.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        let dst = target.join("a.arw");
+        let locked_target = target.clone();
+        let mut revoked = false;
+        let result = copy_file(&src, &dst, &opts(), &Control::default(), move |_| {
+            if !revoked {
+                revoked = true;
+                let read_only = std::fs::Permissions::from_mode(0o555);
+                std::fs::set_permissions(&locked_target, read_only).unwrap();
+            }
+        });
+        let remaining = leftovers(&target);
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let err = result.unwrap_err();
+        assert_eq!(err.code(), crate::error::ErrorCode::PermissionDenied, "{err:?}");
+        assert!(!dst.exists());
+        // The temp file cannot be unlinked from a read-only directory. It keeps
+        // the marker and session tag so startup recovery can attribute it.
+        assert_eq!(remaining.len(), 1, "{remaining:?}");
+        assert!(remaining[0].contains(&format!("{TEMP_MARKER}test-")));
+        assert_eq!(std::fs::read(&src).unwrap(), vec![9u8; 200_000]);
+    }
+
+    #[test]
+    fn unicode_file_names_are_copied_byte_exact() {
+        let t = tempfile::tempdir().unwrap();
+        let names = [
+            "\u{c4}rger_\u{e9}t\u{e9}.arw",
+            "Ä_composed_e\u{301}te\u{301}.arw",
+            "\u{65e5}\u{672c}_\u{1f4f7}.ARW",
+        ];
+        for (index, name) in names.iter().enumerate() {
+            let src = t.path().join(name);
+            let data = vec![index as u8 + 1; 10_000];
+            std::fs::write(&src, &data).unwrap();
+            let dst = t.path().join(format!("out-{name}"));
+            copy_file(&src, &dst, &opts(), &Control::default(), |_| {}).unwrap();
+            assert_eq!(std::fs::read(&dst).unwrap(), data);
+        }
+        assert!(leftovers(t.path()).is_empty());
+    }
+
+    #[test]
+    fn overlong_temp_name_fails_cleanly_without_partial_output() {
+        // A 240-byte name is valid on APFS, ext4 and NTFS, but the temp name
+        // adds the marker, session tag and nonce and exceeds the common
+        // 255-unit component limit. The copy must fail without any output.
+        let t = tempfile::tempdir().unwrap();
+        let name = format!("{}.arw", "a".repeat(236));
+        assert_eq!(name.len(), 240);
+        let src = t.path().join(&name);
+        std::fs::write(&src, b"long name").unwrap();
+        let dst = t.path().join("out").join(&name);
+        std::fs::create_dir(t.path().join("out")).unwrap();
+        let temp = temp_path_for(&dst, "test");
+        assert!(temp.file_name().unwrap().len() > 255);
+
+        let err = copy_file(&src, &dst, &opts(), &Control::default(), |_| {}).unwrap_err();
+        assert!(matches!(err, CoreError::Io { .. }), "{err:?}");
+        assert!(!dst.exists());
+        assert!(leftovers(&t.path().join("out")).is_empty());
+        assert_eq!(std::fs::read(&src).unwrap(), b"long name");
+    }
 }
