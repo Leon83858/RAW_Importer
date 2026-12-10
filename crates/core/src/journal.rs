@@ -98,16 +98,26 @@ impl Journal {
                 source,
             })?;
         }
+        let repair_file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)
+            .map_err(|source| JournalError::Io {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        truncate_unterminated_tail(&repair_file, path)?;
+        drop(repair_file);
         let writer = OpenOptions::new()
             .create(true)
-            .read(true)
             .append(true)
             .open(path)
             .map_err(|source| JournalError::Io {
                 path: path.to_path_buf(),
                 source,
             })?;
-        truncate_unterminated_tail(&writer, path)?;
         Ok(Self {
             path: path.to_path_buf(),
             writer: Mutex::new(Box::new(writer)),
