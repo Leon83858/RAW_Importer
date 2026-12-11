@@ -1,18 +1,303 @@
 # RAW Importer
 
 <p align="center">
-	<img src="src-tauri/icons/icon.png" width="120" alt="RAW Importer app icon">
+  <img src="src-tauri/icons/icon.png" width="120" alt="RAW Importer app icon">
 </p>
 
-A desktop app for copying camera RAW and image files into organised, date-based folders. RAW Importer never modifies the source files.
+<p align="center">
+  **A safe, reliable and cross-platform desktop application for importing and organising RAW photos and image files.**
+</p>
 
-## Install
+RAW Importer copies photos from camera cards, external drives and local folders into a clean, date-based directory structure. It provides a configurable import workflow with preview, duplicate detection, file verification and import history.
 
-Choose the instructions for your operating system. All downloads are on the [latest release page](https://github.com/Leon83858/RAW_Importer/releases/latest).
+**Your original files are never modified or deleted.**
 
-### macOS 11 or later (Apple Silicon)
+---
 
-**Install with Homebrew**
+## Contents
+
+- [Features](#features)
+- [How It Works](#how-it-works)
+- [Application Architecture](#application-architecture)
+- [Supported File Formats](#supported-file-formats)
+- [Installation](#installation)
+- [First Import](#first-import)
+- [Import Safety](#import-safety)
+- [Development](#development)
+- [Technology Stack](#technology-stack)
+- [Supported Platforms](#supported-platforms)
+- [License](#license)
+
+---
+
+## Features
+
+### File Organisation
+- Organise files automatically by year, month and day.
+- Use EXIF capture dates or filesystem modification dates.
+- Optionally preserve source subfolders.
+- Organise files into separate folders by file type.
+- Configure custom file extensions.
+
+### Import Management
+- Scan source folders recursively.
+- Preview files and destination paths before importing.
+- Detect filename conflicts and handle them by skipping or renaming.
+- Optionally detect identical file contents using SHA-256.
+- Pause, resume and cancel imports.
+- Configure import performance and parallel processing.
+
+### Safety & Reliability
+- Original source files are never modified or deleted.
+- Copy files through temporary destination files.
+- Verify copied file sizes.
+- Optionally verify file contents using SHA-256.
+- Avoid overwriting existing destination files.
+- Preserve file modification timestamps.
+- Maintain import history and a recovery journal.
+
+### User Experience
+- Modern desktop interface.
+- English, German, French, Dutch and Belgian Dutch.
+- Light, dark and system appearance.
+- Optional audio feedback for import results.
+- Manual update checks and optional startup update checks.
+- No automatic downloading or installation of updates.
+
+---
+
+## How It Works
+
+RAW Importer follows a preview-first workflow. Files are scanned and destination paths are prepared before the actual import begins.
+
+```mermaid
+flowchart TD
+    A([Start]) --> B[Select Source Folder]
+    B --> C[Select Destination Folder]
+    C --> D[Configure Import Options]
+    D --> E[Validate Paths]
+    E --> F[Scan Source Files]
+    F --> G[Read File Metadata]
+    G --> H[Generate Import Preview]
+    H --> I{Confirm Import?}
+    I -->|No| D
+    I -->|Yes| J[Import Files]
+    J --> K[Verify & Finalize]
+    K --> L[Save Import History]
+    L --> M([Completed])
+```
+
+### 1. Source Scanning
+
+The scanner recursively examines the selected source directory.
+
+It identifies supported file formats and collects relevant information, including:
+
+- File name and path
+- File size
+- Modification timestamp
+- Available creation and capture date information
+
+Unsupported files and inaccessible entries are handled separately.
+
+### 2. Metadata Processing
+
+RAW Importer determines the date used for folder organisation.
+
+Depending on the selected settings, it can use:
+
+- EXIF capture date
+- Filesystem modification date
+
+If the preferred date is unavailable, the configured fallback policy is applied.
+
+### 3. Destination Planning
+
+For each file, RAW Importer calculates the destination path.
+
+Example:
+
+```text
+Photos/
+├── 2026/
+│   ├── 12/
+│   │   ├── 09/
+│   │   │   ├── DSC00001.ARW
+│   │   │   └── DSC00002.ARW
+│   │   └── 10/
+│   │       └── DSC00003.ARW
+│   └── 11/
+│       └── 30/
+│           └── DSC00004.ARW
+```
+
+Optional source subfolders and file-type folders can be included in the destination structure.
+
+### 4. Duplicate Detection
+
+Conflicts are checked before files are copied.
+
+RAW Importer supports:
+
+- Filename-based conflict detection
+- Configurable skip or rename behaviour
+- Optional content-based duplicate detection using SHA-256
+
+### 5. Safe File Copying
+
+Files are copied individually using a temporary destination file.
+
+The process includes:
+
+1. Open the source file in read-only mode.
+2. Create a temporary destination file.
+3. Copy the file in chunks.
+4. Verify the copied file size.
+5. Optionally calculate and verify SHA-256.
+6. Finalize the destination file without overwriting an existing file.
+7. Clean up temporary files when necessary.
+
+### 6. Finalization
+
+After the transfer, RAW Importer finalizes the import session and saves the corresponding history and journal information.
+
+The application reports the final result, including successful imports, skipped files and errors.
+
+---
+
+## Application Architecture
+
+RAW Importer uses a layered architecture that separates the user interface, desktop integration and core import logic.
+
+```mermaid
+flowchart LR
+    U[User] <--> FE
+
+    subgraph Frontend["Frontend – React / TypeScript"]
+        FE[User Interface]
+        SETTINGS[Settings]
+        PREVIEW[Import Preview]
+        PROGRESS[Progress & Results]
+
+        FE --- SETTINGS
+        FE --- PREVIEW
+        FE --- PROGRESS
+    end
+
+    subgraph Backend["Desktop Backend – Tauri 2"]
+        IPC[IPC Commands]
+        EVENTS[Event System]
+        HANDLER[Command Handler]
+
+        IPC --- HANDLER
+        HANDLER --- EVENTS
+    end
+
+    subgraph Core["Core Engine – Rust"]
+        SESSION[Session Manager]
+        SCANNER[File Scanner]
+        METADATA[Metadata Processor]
+        DESTINATION[Destination Planner]
+        DUPLICATES[Duplicate Detection]
+        COPIER[Import Engine]
+        HISTORY[History & Recovery Journal]
+
+        SESSION --> SCANNER
+        SCANNER --> METADATA
+        METADATA --> DESTINATION
+        DESTINATION --> DUPLICATES
+        DUPLICATES --> COPIER
+        COPIER --> HISTORY
+    end
+
+    STORAGE[(Local Files & Storage)]
+
+    FE <--> IPC
+    EVENTS --> FE
+    HANDLER <--> SESSION
+    COPIER <--> STORAGE
+    HISTORY <--> STORAGE
+```
+
+### Main Components
+
+| Component | Responsibility |
+|---|---|
+| Frontend | User interface, settings, preview and progress |
+| Tauri Backend | Native desktop integration and IPC communication |
+| Session Manager | Controls import sessions and lifecycle |
+| State Machine | Ensures valid import state transitions |
+| File Scanner | Finds and collects supported source files |
+| Metadata Processor | Extracts capture dates and filesystem metadata |
+| Destination Planner | Calculates destination directory structures |
+| Duplicate Detection | Detects filename and content conflicts |
+| Import Engine | Coordinates file copying and verification |
+| History & Journal | Stores import history and recovery information |
+
+### Import State Machine
+
+The import process is managed through explicit states.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+
+    Idle --> Scanning
+    Scanning --> ScanCompleted
+    ScanCompleted --> PreviewReady
+
+    PreviewReady --> PreparingImport
+    PreparingImport --> Importing
+
+    Importing --> Pausing
+    Pausing --> Paused
+    Paused --> Importing
+
+    Importing --> Finalizing
+    Finalizing --> Completed
+    Finalizing --> CompletedWithErrors
+
+    Importing --> Cancelling
+    Cancelling --> Cancelled
+
+    Scanning --> Failed
+    Importing --> Failed
+    Finalizing --> Failed
+```
+
+Progress and state changes are communicated between the Rust backend and the frontend through Tauri events.
+
+---
+
+## Supported File Formats
+
+The built-in file extension registry includes:
+
+| Category | Extensions |
+|---|---|
+| Sony RAW | `.ARW` |
+| Canon RAW | `.CR2`, `.CR3` |
+| Nikon RAW | `.NEF` |
+| Fujifilm RAW | `.RAF` |
+| OM System / Olympus RAW | `.ORF` |
+| Panasonic RAW | `.RW2` |
+| Adobe RAW | `.DNG` |
+| Standard Images | `.JPG`, `.JPEG`, `.PNG` |
+| Other Images | `.TIFF`, `.TIF`, `.HEIC`, `.HEIF` |
+
+Additional file extensions can be configured manually.
+
+---
+
+## Installation
+
+Choose the instructions for your operating system.
+
+All downloads are available on the [latest GitHub release page](https://github.com/Leon83858/RAW_Importer/releases/latest).
+
+### macOS 11 or later – Apple Silicon
+
+**Install using Homebrew**
 
 ```sh
 brew tap Leon83858/homebrew-raw-importer
@@ -20,106 +305,238 @@ brew trust --cask leon83858/raw-importer/raw-importer
 brew install --cask raw-importer
 ```
 
-The cask always points to the newest release: it is updated automatically shortly after each release. To update an installed copy, run:
+The Homebrew cask points to the newest release and is updated automatically shortly after each release.
+
+To update:
 
 ```sh
 brew update && brew upgrade --cask raw-importer
 ```
 
-`brew trust` approves the Homebrew cask definition; it does not approve the app in macOS. To install manually, download `RAW.Importer_<version>_Mac.dmg` from the [latest release page](https://github.com/Leon83858/RAW_Importer/releases/latest), open it, then drag **RAW Importer** to **Applications**.
+**Manual installation**
 
-The app is unsigned and not notarized, so macOS may block its first launch. If you trust the download, first try opening **RAW Importer** from **Applications**, then check **System Settings > Privacy & Security** for **Open Anyway**. macOS only shows that option for a limited time after a blocked launch, and it may not be available in every case.
+1. Download `RAW.Importer_<version>_Mac.dmg` from the [latest release page](https://github.com/Leon83858/RAW_Importer/releases/latest).
+2. Open the DMG file.
+3. Drag **RAW Importer** into your Applications folder.
 
-If macOS still blocks the app and you trust the copy you downloaded, you can remove its quarantine attribute from this app bundle only:
+**First launch**
+
+The application is currently unsigned and not notarized. macOS may therefore block the first launch.
+
+If you trust the downloaded application:
+
+1. Try opening RAW Importer from Applications.
+2. Open **System Settings → Privacy & Security**.
+3. Check whether **Open Anyway** is available.
+
+If macOS still blocks the application, you can remove the quarantine attribute from this application bundle:
 
 ```sh
 sudo xattr -rd com.apple.quarantine "/Applications/RAW Importer.app"
 ```
 
-This bypasses Gatekeeper's quarantine check for RAW Importer. Do not run it on apps you do not trust. Homebrew's `brew trust` command trusts the cask definition; it does not remove the app's quarantine attribute.
+Only run this command for an application you trust. It bypasses Gatekeeper's quarantine check for RAW Importer.
 
-### Windows 10/11 (x64)
+### Windows 10/11 – x64
 
-1. Download and open `RAW.Importer_<version>_windows_x64-setup.exe` from the [latest release page](https://github.com/Leon83858/RAW_Importer/releases/latest).
-2. Follow the installer prompts. It installs for your user account and does not require administrator access.
-3. If SmartScreen appears, select **More info**, then **Run anyway** only if you trust the download.
+1. Download `RAW.Importer_<version>_windows_x64-setup.exe`.
+2. Run the installer.
+3. Follow the installation instructions.
 
-### Debian/Ubuntu (x86_64)
+The installer installs the application for your user account and does not require administrator access.
 
-Download the newest package and checksum, verify the download, then install it:
+If Windows SmartScreen appears, select **More info → Run anyway** only if you trust the downloaded file.
+
+### Debian / Ubuntu – x86_64
+
+Download the latest package and its checksum, then verify and install it:
 
 ```sh
 VER=$(curl -fsSL https://api.github.com/repos/Leon83858/RAW_Importer/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
 BASE="https://github.com/Leon83858/RAW_Importer/releases/download/v$VER"
+
 curl -fLO "$BASE/raw-importer_${VER}_amd64.deb"
 curl -fLO "$BASE/raw-importer_${VER}_amd64.deb.sha256"
+
 sha256sum -c "raw-importer_${VER}_amd64.deb.sha256"
 sudo apt install "./raw-importer_${VER}_amd64.deb"
 ```
 
-This installs the downloaded package and its dependencies; no apt repository is configured. The package is unsigned and is distributed with a SHA-256 checksum.
+The package is installed locally. No APT repository is configured.
 
-### Arch Linux (x86_64)
-
-Download the newest package and checksum, verify the download, then install it:
+### Arch Linux – x86_64
 
 ```sh
 VER=$(curl -fsSL https://api.github.com/repos/Leon83858/RAW_Importer/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
 BASE="https://github.com/Leon83858/RAW_Importer/releases/download/v$VER"
+
 curl -fLO "$BASE/raw-importer-${VER}-1-x86_64.pkg.tar.zst"
 curl -fLO "$BASE/raw-importer-${VER}-1-x86_64.pkg.tar.zst.sha256"
+
 sha256sum -c "raw-importer-${VER}-1-x86_64.pkg.tar.zst.sha256"
 sudo pacman -U "./raw-importer-${VER}-1-x86_64.pkg.tar.zst"
 ```
 
-This installs the downloaded local package; no pacman repository is configured. The package is unsigned and is distributed with a SHA-256 checksum.
+The package is installed locally. No Pacman repository is configured.
 
-### Other Linux distributions (x86_64)
+### Other Linux Distributions – x86_64
 
-1. Download and extract `RAW-Importer_<version>_linux_x86_64.zip` from the [latest release page](https://github.com/Leon83858/RAW_Importer/releases/latest).
-2. Install WebKitGTK 4.1 and GTK 3 using your distribution's package manager. For Debian/Ubuntu, install `libwebkit2gtk-4.1-0` and `libgtk-3-0`.
-3. In a terminal, change to the extracted folder and run:
+1. Download `RAW-Importer_<version>_linux_x86_64.zip` from the [latest release page](https://github.com/Leon83858/RAW_Importer/releases/latest).
+2. Install WebKitGTK 4.1 and GTK 3 using your distribution's package manager.
+3. On Debian/Ubuntu, install:
 
-   ```sh
-   ./install.sh
-   ```
+```sh
+sudo apt install libwebkit2gtk-4.1-0 libgtk-3-0
+```
 
-This installs the app for your user account without requiring `sudo`. To install for all users instead, run `sudo ./install.sh --system`.
+4. Extract the archive, open a terminal in the extracted directory and run:
 
-<!-- Screenshot placeholder: Main import screen. Replace this comment with a rendered screenshot when one is available. -->
+```sh
+./install.sh
+```
 
-## First import
+The installer installs the application for your user account without requiring `sudo`.
 
-1. Select the source folder, such as a camera card, and a destination folder.
-2. Choose the file types and folder layout. Add custom file extensions when needed.
-3. Scan the source and review the preview before starting the import.
-4. Start the import. The source files remain unchanged.
+To install for all users:
 
-<!-- Screenshot placeholder: Import preview. Keep this as an HTML comment until a real screenshot is added. -->
+```sh
+sudo ./install.sh --system
+```
 
-## Features
+---
 
-- Organise imports by year, month and day, with optional source subfolders or file-type folders.
-- Use EXIF capture dates or filesystem modification dates for folder naming.
-- Select common RAW and image formats, or add custom file extensions.
-- Skip or rename name conflicts; optionally skip files verified to have identical content.
-- Keep local import history and recover recoverable session state.
-- Enable optional synthesized audio feedback for successful, partially failed, failed or cancelled imports.
-- Use English, German, French, Dutch or Belgian Dutch, with light, dark or system appearance.
-- Open Settings from the menu or with `Cmd+,` on macOS.
-- Check GitHub for updates manually or opt in to a startup check. Updates are never downloaded or installed automatically.
+## First Import
 
-Built-in extensions include ARW, CR2, CR3, NEF, RAF, ORF, RW2, DNG, JPG, JPEG, PNG, TIFF/TIF and HEIC/HEIF.
+Follow these steps to import your first set of photos:
 
-## Development checks
+1. **Select Source** – Choose your camera card, external drive or local folder.
+2. **Select Destination** – Choose where the imported files should be stored.
+3. **Configure Options** – Select file formats, folder structure, date source and conflict handling.
+4. **Scan Files** – Let RAW Importer examine the source directory.
+5. **Review Preview** – Check the files and their planned destination paths.
+6. **Start Import** – Confirm the import and let RAW Importer copy the files.
+7. **Review Results** – Check successful, skipped and failed files.
 
-- Rust: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features`, `cargo audit`.
-- Frontend: `npm test`, `npm run lint`, `npm run build`, `npm audit`.
-- Native end-to-end import test against the real Rust backend on Linux, Windows and macOS: `npm run test:e2e` (uses only temporary directories; macOS builds an embedded WebDriver server behind the test-only `e2e-webdriver` feature, which release builds never enable).
-- Synthetic import benchmark: `cargo run --release -p raw-importer-core --example performance -- --help`. It prints per-phase statistics, throughput and a durability probe; see `--help` for the workloads.
+Always review the import preview before starting a transfer.
+
+---
+
+## Import Safety
+
+RAW Importer is designed to protect your original photographs.
+
+- Source files are opened read-only.
+- Original files are never modified or deleted.
+- Files are copied to temporary destination files first.
+- Existing destination files are not silently overwritten.
+- File size verification is performed after copying.
+- Optional SHA-256 verification provides an additional integrity check.
+- Import history and recovery journal information help manage interrupted sessions.
+
+**Important:** Always keep a separate backup of important photographs. RAW Importer is an import tool, not a replacement for a backup strategy.
+
+---
+
+## Development
+
+### Requirements
+
+- Node.js and npm
+- Rust toolchain
+- Tauri 2 development dependencies for your operating system
+
+### Run Locally
+
+Install frontend dependencies:
+
+```sh
+npm install
+```
+
+Start the development application:
+
+```sh
+npm run tauri dev
+```
+
+### Quality Checks
+
+**Rust**
+
+```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
+cargo audit
+```
+
+**Frontend**
+
+```sh
+npm test
+npm run lint
+npm run build
+npm audit
+```
+
+**End-to-end tests**
+
+```sh
+npm run test:e2e
+```
+
+The native end-to-end import tests use the real Rust backend and temporary directories. They are designed to run on Linux, Windows and macOS.
+
+On macOS, the tests build an embedded WebDriver server behind the test-only `e2e-webdriver` feature. Release builds do not enable this feature.
+
+### Performance Benchmark
+
+Run the synthetic import benchmark:
+
+```sh
+cargo run --release -p raw-importer-core --example performance -- --help
+```
+
+The benchmark reports per-phase statistics, throughput and a durability probe. Available workloads and options are documented in its help output.
+
+---
+
+## Technology Stack
+
+| Technology | Purpose |
+|---|---|
+| Rust | Core import engine |
+| Tauri 2 | Native desktop framework |
+| React 19 | Frontend user interface |
+| TypeScript | Frontend application logic |
+| Vite | Frontend build tooling |
+| Tauri Commands & Events | Frontend/backend communication |
+| Vitest / Rust Tests / E2E | Automated testing |
+
+---
+
+## Supported Platforms
+
+| Operating System | Architecture | Distribution |
+|---|---|---|
+| macOS 11 or later | Apple Silicon | DMG / Homebrew |
+| Windows 10/11 | x64 | EXE Installer |
+| Debian / Ubuntu | x86_64 | DEB |
+| Arch Linux | x86_64 | PKG.TAR.ZST |
+| Other Linux distributions | x86_64 | ZIP Installer |
 
 Release installers are currently not code-signed or notarized.
 
+---
+
 ## License
 
-RAW Importer is distributed under the GNU General Public License v3.0 only. See [LICENSE](LICENSE).
+RAW Importer is distributed under the **GNU General Public License v3.0 only (GPL-3.0-only)**.
+
+See the [LICENSE](LICENSE) file for the full license text.
+
+---
+
+<p align="center">
+  **RAW Importer** – Import your photos. Keep your originals safe.
+</p>
