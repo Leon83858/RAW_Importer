@@ -33,6 +33,7 @@ RAW Importer copies photos from camera cards, external drives and local folders 
 ## Features
 
 ### File Organisation
+
 - Organise files automatically by year, month and day.
 - Use EXIF capture dates or filesystem modification dates.
 - Optionally preserve source subfolders.
@@ -40,6 +41,7 @@ RAW Importer copies photos from camera cards, external drives and local folders 
 - Configure custom file extensions.
 
 ### Import Management
+
 - Scan source folders recursively.
 - Preview files and destination paths before importing.
 - Detect filename conflicts and handle them by skipping or renaming.
@@ -48,6 +50,7 @@ RAW Importer copies photos from camera cards, external drives and local folders 
 - Configure import performance and parallel processing.
 
 ### Safety & Reliability
+
 - Original source files are never modified or deleted.
 - Copy files through temporary destination files.
 - Verify copied file sizes.
@@ -57,6 +60,7 @@ RAW Importer copies photos from camera cards, external drives and local folders 
 - Maintain import history and a recovery journal.
 
 ### User Experience
+
 - Modern desktop interface.
 - English, German, French, Dutch and Belgian Dutch.
 - Light, dark and system appearance.
@@ -68,23 +72,72 @@ RAW Importer copies photos from camera cards, external drives and local folders 
 
 ## How It Works
 
-RAW Importer follows a preview-first workflow. Files are scanned and destination paths are prepared before the actual import begins.
+RAW Importer follows a structured, preview-first workflow. Source files are scanned and destination paths are prepared before the actual import begins.
+
+### Main Program Flow
+
+The following flowchart illustrates the normal import process using conventional program flowchart symbols:
+
+- **Terminator (oval):** Start and end.
+- **Input/Output (parallelogram):** User input and displayed results.
+- **Process (rectangle):** Processing operations.
+- **Decision (diamond):** Conditional branches with explicit outcomes.
+- **Arrows:** Direction of execution.
 
 ```mermaid
 flowchart TD
-    A([Start]) --> B[Select Source Folder]
-    B --> C[Select Destination Folder]
-    C --> D[Configure Import Options]
-    D --> E[Validate Paths]
-    E --> F[Scan Source Files]
-    F --> G[Read File Metadata]
-    G --> H[Generate Import Preview]
-    H --> I{Confirm Import?}
-    I -->|No| D
-    I -->|Yes| J[Import Files]
-    J --> K[Verify & Finalize]
-    K --> L[Save Import History]
-    L --> M([Completed])
+    START([Start])
+    SOURCE[/Select source directory/]
+    DEST[/Select destination directory/]
+    OPTIONS[Configure import settings]
+
+    SOURCE_VALID{Is the source directory valid?}
+    DEST_VALID{Is the destination directory valid?}
+
+    SCAN[Scan source directory recursively]
+    FILES_FOUND{Were supported files found?}
+
+    METADATA[Read file metadata]
+    PLAN[Calculate destination paths]
+    PREVIEW[/Display import preview/]
+    CONFIRM{Confirm import?}
+
+    PREPARE[Prepare import session]
+    IMPORT[Execute file import]
+    FINALIZE[Finalize import session]
+    HISTORY[Save import history and journal]
+
+    RESULTS[/Display import results/]
+    END([End])
+
+    START --> SOURCE
+    SOURCE --> SOURCE_VALID
+
+    SOURCE_VALID -->|No| SOURCE
+    SOURCE_VALID -->|Yes| DEST
+
+    DEST --> DEST_VALID
+    DEST_VALID -->|No| DEST
+    DEST_VALID -->|Yes| OPTIONS
+
+    OPTIONS --> SCAN
+    SCAN --> FILES_FOUND
+
+    FILES_FOUND -->|No| RESULTS
+    FILES_FOUND -->|Yes| METADATA
+
+    METADATA --> PLAN
+    PLAN --> PREVIEW
+    PREVIEW --> CONFIRM
+
+    CONFIRM -->|No| OPTIONS
+    CONFIRM -->|Yes| PREPARE
+
+    PREPARE --> IMPORT
+    IMPORT --> FINALIZE
+    FINALIZE --> HISTORY
+    HISTORY --> RESULTS
+    RESULTS --> END
 ```
 
 ### 1. Source Scanning
@@ -135,7 +188,7 @@ Optional source subfolders and file-type folders can be included in the destinat
 
 ### 4. Duplicate Detection
 
-Conflicts are checked before files are copied.
+Conflicts are checked as part of import planning and file processing.
 
 RAW Importer supports:
 
@@ -171,51 +224,54 @@ RAW Importer uses a layered architecture that separates the user interface, desk
 
 ```mermaid
 flowchart LR
-    U[User] <--> FE
+    USER[User]
 
-    subgraph Frontend["Frontend – React / TypeScript"]
-        FE[User Interface]
+    subgraph FRONTEND["Frontend - React / TypeScript"]
+        UI[User Interface]
         SETTINGS[Settings]
         PREVIEW[Import Preview]
-        PROGRESS[Progress & Results]
+        PROGRESS[Progress and Results]
 
-        FE --- SETTINGS
-        FE --- PREVIEW
-        FE --- PROGRESS
+        UI --> SETTINGS
+        UI --> PREVIEW
+        UI --> PROGRESS
     end
 
-    subgraph Backend["Desktop Backend – Tauri 2"]
-        IPC[IPC Commands]
-        EVENTS[Event System]
+    subgraph BACKEND["Desktop Backend - Tauri 2"]
+        COMMANDS[IPC Commands]
         HANDLER[Command Handler]
+        EVENTS[Event System]
 
-        IPC --- HANDLER
-        HANDLER --- EVENTS
+        COMMANDS --> HANDLER
+        HANDLER --> EVENTS
     end
 
-    subgraph Core["Core Engine – Rust"]
+    subgraph CORE["Core Engine - Rust"]
         SESSION[Session Manager]
+        STATE[State Machine]
         SCANNER[File Scanner]
         METADATA[Metadata Processor]
         DESTINATION[Destination Planner]
         DUPLICATES[Duplicate Detection]
-        COPIER[Import Engine]
-        HISTORY[History & Recovery Journal]
+        ENGINE[Import Engine]
+        HISTORY[History and Recovery Journal]
 
+        SESSION --> STATE
         SESSION --> SCANNER
         SCANNER --> METADATA
         METADATA --> DESTINATION
         DESTINATION --> DUPLICATES
-        DUPLICATES --> COPIER
-        COPIER --> HISTORY
+        DUPLICATES --> ENGINE
+        ENGINE --> HISTORY
     end
 
-    STORAGE[(Local Files & Storage)]
+    STORAGE[(Local Files and Storage)]
 
-    FE <--> IPC
-    EVENTS --> FE
+    USER <--> UI
+    UI <--> COMMANDS
+    EVENTS --> UI
     HANDLER <--> SESSION
-    COPIER <--> STORAGE
+    ENGINE <--> STORAGE
     HISTORY <--> STORAGE
 ```
 
@@ -295,7 +351,7 @@ Choose the instructions for your operating system.
 
 All downloads are available on the [latest GitHub release page](https://github.com/Leon83858/RAW_Importer/releases/latest).
 
-### macOS 11 or later – Apple Silicon
+### macOS 11 or later - Apple Silicon
 
 **Install using Homebrew**
 
@@ -337,7 +393,7 @@ sudo xattr -rd com.apple.quarantine "/Applications/RAW Importer.app"
 
 Only run this command for an application you trust. It bypasses Gatekeeper's quarantine check for RAW Importer.
 
-### Windows 10/11 – x64
+### Windows 10/11 - x64
 
 1. Download `RAW.Importer_<version>_windows_x64-setup.exe`.
 2. Run the installer.
@@ -347,7 +403,7 @@ The installer installs the application for your user account and does not requir
 
 If Windows SmartScreen appears, select **More info → Run anyway** only if you trust the downloaded file.
 
-### Debian / Ubuntu – x86_64
+### Debian / Ubuntu - x86_64
 
 Download the latest package and its checksum, then verify and install it:
 
@@ -364,7 +420,7 @@ sudo apt install "./raw-importer_${VER}_amd64.deb"
 
 The package is installed locally. No APT repository is configured.
 
-### Arch Linux – x86_64
+### Arch Linux - x86_64
 
 ```sh
 VER=$(curl -fsSL https://api.github.com/repos/Leon83858/RAW_Importer/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
@@ -379,7 +435,7 @@ sudo pacman -U "./raw-importer-${VER}-1-x86_64.pkg.tar.zst"
 
 The package is installed locally. No Pacman repository is configured.
 
-### Other Linux Distributions – x86_64
+### Other Linux Distributions - x86_64
 
 1. Download `RAW-Importer_<version>_linux_x86_64.zip` from the [latest release page](https://github.com/Leon83858/RAW_Importer/releases/latest).
 2. Install WebKitGTK 4.1 and GTK 3 using your distribution's package manager.
@@ -409,13 +465,13 @@ sudo ./install.sh --system
 
 Follow these steps to import your first set of photos:
 
-1. **Select Source** – Choose your camera card, external drive or local folder.
-2. **Select Destination** – Choose where the imported files should be stored.
-3. **Configure Options** – Select file formats, folder structure, date source and conflict handling.
-4. **Scan Files** – Let RAW Importer examine the source directory.
-5. **Review Preview** – Check the files and their planned destination paths.
-6. **Start Import** – Confirm the import and let RAW Importer copy the files.
-7. **Review Results** – Check successful, skipped and failed files.
+1. **Select Source** - Choose your camera card, external drive or local folder.
+2. **Select Destination** - Choose where the imported files should be stored.
+3. **Configure Options** - Select file formats, folder structure, date source and conflict handling.
+4. **Scan Files** - Let RAW Importer examine the source directory.
+5. **Review Preview** - Check the files and their planned destination paths.
+6. **Start Import** - Confirm the import and let RAW Importer copy the files.
+7. **Review Results** - Check successful, skipped and failed files.
 
 Always review the import preview before starting a transfer.
 
@@ -538,5 +594,5 @@ See the [LICENSE](LICENSE) file for the full license text.
 ---
 
 <p align="center">
-  **RAW Importer** – Import your photos. Keep your originals safe.
+  **RAW Importer** - Import your photos. Keep your originals safe.
 </p>
